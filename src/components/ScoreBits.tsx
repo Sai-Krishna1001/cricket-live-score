@@ -1,0 +1,34 @@
+import { useI18n } from '../lib/i18n';
+import type { MatchStatus } from '../lib/types';
+
+export function StatusPill({ status }: { status: MatchStatus }) {
+  const { t } = useI18n();
+  const map: Record<MatchStatus, { label: string; cls: string }> = {
+    live: { label: t('live'), cls: 'pill-live' },
+    upcoming: { label: t('upcoming'), cls: 'pill-upcoming' },
+    innings_break: { label: t('inningsBreak'), cls: 'pill-upcoming' },
+    completed: { label: t('completed'), cls: 'pill-done' },
+  };
+  const s = map[status];
+  return <span className={`pill ${s.cls}`}>{status === 'live' && <span className="dot red" />}{s.label}</span>;
+}
+
+export function BallChip({ value }: { value: string }) {
+  const v = value.toUpperCase();
+  const cls = v === 'W' ? 'ball wicket' : v === '4' || v === '6' ? `ball ${v === '6' ? 'six' : 'four'}` : (v === 'WD' || v === 'NB' || v === 'B' || v === 'LB') ? 'ball extra' : 'ball';
+  return <span className={cls}>{value}</span>;
+}
+
+export function oversText(oversCompleted: number, ballsInOver: number, limit?: number) {
+  return `${oversCompleted}.${ballsInOver}${limit ? ` / ${limit}` : ''} ov`;
+}
+
+export function formatTime(iso: string) {
+  const d = new Date(iso);
+  return d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+export function shareWhatsApp(text: string) {
+  const url = `https://wa.me/?text=${encodeURIComponent(text)}`;
+  window.open(url, '_blank');
+}
