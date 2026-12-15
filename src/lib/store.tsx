@@ -1,8 +1,11 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { matches as seedMatches, matchStates as seedStates, players as seedPlayers, pointsTable as seedPoints, teams as seedTeams, tournament as seedTournament } from '../data/seed';
+import { doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { matches as seedMatches, matchStates as seedStates, players as seedPlayers, teams as seedTeams, tournament as seedTournament } from '../data/seed';
 import type { Match, MatchState, Player, PointsRow, Team, Tournament } from './types';
+import { db, hasFirebase } from './firebase';
+import { calcPoints } from './cricket';
 
-type DB = {
+export type DB = {
   tournament: Tournament;
   teams: Team[];
   players: Player[];
@@ -12,47 +15,109 @@ type DB = {
 };
 
 const KEY = 'pcl_db_v1';
+const DOC_PATH = ['tournaments', 'default'];
 
-function load(): DB {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw) as DB;
-  } catch { /* ignore */ }
-  return { tournament: seedTournament, teams: seedTeams, players: seedPlayers, matches: seedMatches, states: seedStates, points: seedPoints };
+function seedDb(): DB {
+  const base = { tournament: seedTournament, teams: seedTeams, players: seedPlayers, matches: seedMatches, states: seedStates };
+  return { ...base, points: calcPoints(base.matches, base.states, base.teams, base.tournament) };
 }
 
-function save(db: DB) { localStorage.setItem(KEY, JSON.stringify(db)); }
+function loadLocal(): DB {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as DB;
+      // ensure points exist/recomputed
+      return { ...parsed, points: calcPoints(parsed.matches, parsed.states, parsed.teams, parsed.tournament) };
+    }
+  } catch { /* ignore */ }
+  return seedDb();
+}
+
+function saveLocal(dbData: DB) { localStorage.setItem(KEY, JSON.stringify(dbData)); }
 
 type Store = DB & {
+  mode: 'local' | 'firebase';
+  ready: boolean;
   getTeam: (id?: string) => Team | undefined;
   getMatch: (id?: string) => Match | undefined;
   getState: (id?: string) => MatchState | undefined;
   setState: (id: string, next: MatchState) => void;
   setMatch: (id: string, patch: Partial<Match>) => void;
+  upsertTeam: (team: Team) => void;
+  deleteTeam: (id: string) => void;
+  upsertPlayer: (player: Player) => void;
+  deletePlayer: (id: string) => void;
+  upsertMatch: (match: Match) => void;
+  deleteMatch: (id: string) => void;
+  setTournament: (patch: Partial<Tournament>) => void;
   resetDemo: () => void;
 };
 
 const Ctx = createContext<Store | null>(null);
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
-  const [db, setDb] = useState<DB>(load);
-  useEffect(() => { save(db); }, [db]);
-  // cross-tab "instant" sync
+  const [dbState, setDbState] = useState<DB>(loadLocal);
+  const [ready, setReady] = useState(!hasFirebase);
+
+  // Firebase realtime subscription
   useEffect(() => {
-    const on = (e: StorageEvent) => { if (e.key === KEY && e.newValue) { try { setDb(JSON.parse(e.newValue)); } catch {} } };
+    if (!hasFirebase || !db) return;
+    const ref = doc(db, DOC_PATH[0], DOC_PATH[1]);
+    const unsub = onSnapshot(ref, (snap) => {
+      if (snap.exists()) {
+        const data = snap.data() as DB;
+        setDbState({ ...data, points: calcPoints(data.matches, data.states, data.teams, data.tournament) });
+      } else {
+        // seed remote doc on first run
+        const seeded = seedDb();
+        void setDoc(ref, seeded);
+        setDbState(seeded);
+      }
+      setReady(true);
+    }, (err) => {
+      console.error('Firestore subscription error', err);
+      setReady(true); // fall back to local state already loaded
+    });
+    return () => unsub();
+  }, []);
+
+  // local persistence + cross-tab sync (demo mode only)
+  useEffect(() => { if (!hasFirebase) saveLocal(dbState); }, [dbState]);
+  useEffect(() => {
+    if (hasFirebase) return;
+    const on = (e: StorageEvent) => { if (e.key === KEY && e.newValue) { try { const p = JSON.parse(e.newValue) as DB; setDbState({ ...p, points: calcPoints(p.matches, p.states, p.teams, p.tournament) }); } catch {} } };
     window.addEventListener('storage', on);
     return () => window.removeEventListener('storage', on);
   }, []);
 
+  function commit(next: DB) {
+    const withPoints = { ...next, points: calcPoints(next.matches, next.states, next.teams, next.tournament) };
+    setDbState(withPoints);
+    if (hasFirebase && db) {
+      const ref = doc(db, DOC_PATH[0], DOC_PATH[1]);
+      void setDoc(ref, withPoints);
+    }
+  }
+
   const value = useMemo<Store>(() => ({
-    ...db,
-    getTeam: (id) => db.teams.find(t => t.id === id),
-    getMatch: (id) => db.matches.find(m => m.id === id),
-    getState: (id) => (id ? db.states[id] : undefined),
-    setState: (id, next) => setDb(prev => ({ ...prev, states: { ...prev.states, [id]: next } })),
-    setMatch: (id, patch) => setDb(prev => ({ ...prev, matches: prev.matches.map(m => m.id === id ? { ...m, ...patch } : m) })),
-    resetDemo: () => setDb({ tournament: seedTournament, teams: seedTeams, players: seedPlayers, matches: seedMatches, states: seedStates, points: seedPoints }),
-  }), [db]);
+    ...dbState,
+    mode: hasFirebase ? 'firebase' : 'local',
+    ready,
+    getTeam: (id) => dbState.teams.find(t => t.id === id),
+    getMatch: (id) => dbState.matches.find(m => m.id === id),
+    getState: (id) => (id ? dbState.states[id] : undefined),
+    setState: (id, next) => commit({ ...dbState, states: { ...dbState.states, [id]: next } }),
+    setMatch: (id, patch) => commit({ ...dbState, matches: dbState.matches.map(m => m.id === id ? { ...m, ...patch } : m) }),
+    upsertTeam: (team) => commit({ ...dbState, teams: dbState.teams.some(t => t.id === team.id) ? dbState.teams.map(t => t.id === team.id ? team : t) : [...dbState.teams, team] }),
+    deleteTeam: (id) => commit({ ...dbState, teams: dbState.teams.filter(t => t.id !== id), players: dbState.players.filter(p => p.teamId !== id) }),
+    upsertPlayer: (player) => commit({ ...dbState, players: dbState.players.some(p => p.id === player.id) ? dbState.players.map(p => p.id === player.id ? player : p) : [...dbState.players, player] }),
+    deletePlayer: (id) => commit({ ...dbState, players: dbState.players.filter(p => p.id !== id) }),
+    upsertMatch: (match) => commit({ ...dbState, matches: dbState.matches.some(m => m.id === match.id) ? dbState.matches.map(m => m.id === match.id ? match : m) : [...dbState.matches, match].sort((a,b)=>a.scheduledAt.localeCompare(b.scheduledAt)) }),
+    deleteMatch: (id) => { const { [id]: _, ...rest } = dbState.states; commit({ ...dbState, matches: dbState.matches.filter(m => m.id !== id), states: rest }); },
+    setTournament: (patch) => commit({ ...dbState, tournament: { ...dbState.tournament, ...patch } }),
+    resetDemo: () => commit(seedDb()),
+  }), [dbState, ready]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

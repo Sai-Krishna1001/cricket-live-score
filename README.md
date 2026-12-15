@@ -1,32 +1,103 @@
-# React + TypeScript + Vite
+# Pongal Cricket Live
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Mobile-first web app for live cricket scores during a village Pongal tournament.
 
-Currently, two official plugins are available:
+## What it supports
+- Ball-by-ball scoring from scorer phones (PIN-gated)
+- Public live score page with instant updates (no refresh)
+- English + Telugu UI toggle (`EN | తెలుగు`)
+- One-ground schedule, live/upcoming/completed matches
+- Player names (striker/non-striker/bowler)
+- Automatic points table + NRR
+- WhatsApp share link/message
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Tech
+- Vite + React + TypeScript
+- Firebase Firestore (optional, for real multi-phone live sync)
+- LocalStorage demo mode (works without Firebase, cross-tab only)
 
-## React Compiler
+## Run locally
+```bash
+pnpm install
+pnpm dev
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Demo access
+- Scorer PIN: `1234`
+- Admin PIN: `9999`
 
-## Expanding the Oxlint configuration
+## Enable real-time sync (Firebase)
+1. Create a Firebase project.
+2. Create a Firestore database.
+3. Copy `.env.example` to `.env.local` and fill values:
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
+```bash
+cp .env.example .env.local
+```
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
+Required env vars:
+- `VITE_FIREBASE_API_KEY`
+- `VITE_FIREBASE_AUTH_DOMAIN`
+- `VITE_FIREBASE_PROJECT_ID`
+- `VITE_FIREBASE_STORAGE_BUCKET`
+- `VITE_FIREBASE_MESSAGING_SENDER_ID`
+- `VITE_FIREBASE_APP_ID`
+
+4. Start app (`pnpm dev`). When Firebase env vars are present, the app subscribes to Firestore document:
+   - `tournaments/default`
+
+All clients reading/writing this document see updates in real time.
+
+## Firestore rules (starter)
+For a quick village tournament MVP, you can start simple, then harden.
+
+> Important: do not use open rules for long-term production.
+
+Starter (public read, authenticated write) example:
+```txt
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /tournaments/{docId} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
   }
 }
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+For no-auth MVP (fastest), you can temporarily allow writes but add app-level PINs and change rules after tournament:
+```txt
+allow read, write: if true;
+```
+
+## Deploy (free)
+### Vercel
+- Import the GitHub repo in Vercel
+- Framework: Vite
+- Build: `pnpm build`
+- Output: `dist`
+- Add Firebase env vars in Vercel project settings
+
+### Firebase Hosting
+```bash
+pnpm build
+# firebase init hosting
+# firebase deploy
+```
+
+## Project structure
+- `src/pages/` - route pages (Home, MatchLive, Scorer, Admin)
+- `src/lib/store.tsx` - app state + Firestore realtime sync/local fallback
+- `src/lib/cricket.ts` - points/NRR calculations
+- `src/lib/i18n.tsx` - EN/TE strings
+- `src/data/seed.ts` - demo tournament data
+- `design/PAGE-DESIGN.md` - page design spec
+
+## Next hardening steps
+- Move score updates to idempotent ball-event writes (transaction/cloud function)
+- Add proper auth (Firebase Auth) for scorers/admin
+- Add admin CRUD forms (teams/players/fixtures)
+- Add 2nd-innings chase flow and manual correction UI
+- Add offline queue for scorer actions
+- Add tests for scoring/NRR edge cases
