@@ -7,6 +7,18 @@ import { BallChip, oversText } from '../components/ScoreBits';
 
 type Snapshot = MatchState;
 
+function upsertBatter(card: MatchState['battingCard'], batter: NonNullable<MatchState['striker']>) {
+  const i = card.findIndex(b => b.playerId === batter.playerId || b.name === batter.name);
+  if (i >= 0) { const copy = [...card]; copy[i] = { ...copy[i], ...batter }; return copy; }
+  return [...card, batter];
+}
+function upsertBowler(card: MatchState['bowlingCard'], bowler: NonNullable<MatchState['bowler']>) {
+  const i = card.findIndex(b => b.playerId === bowler.playerId || b.name === bowler.name);
+  if (i >= 0) { const copy = [...card]; copy[i] = { ...copy[i], ...bowler }; return copy; }
+  return [...card, bowler];
+}
+
+
 export function ScorerConsole() {
   const { id } = useParams();
   const { t } = useI18n();
@@ -106,21 +118,53 @@ export function ScorerConsole() {
     const s = next.striker; next.striker = next.nonStriker; next.nonStriker = s;
   }
 
-  function endOverIfNeeded(next: MatchState, prev: MatchState) {
+  function endOverIfNeeded(next: MatchState, _prev: MatchState) {
     if (next.ballsInOver >= 6) {
       next.oversCompleted += 1;
       next.ballsInOver = 0;
       next.currentOverBalls = [];
       swap(next);
       const nb = window.prompt(t('overComplete'), next.bowler?.name || '');
-      if (nb && next.bowler) next.bowler = { playerId: `b${Date.now()}`, name: nb, overs: Math.floor((prev.bowler ? prev.bowler.overs * 6 + prev.bowler.balls : 0) / 6) + 1, balls: 0, maidens: 0, runs: 0, wickets: 0 };
-      else if (next.bowler) next.bowler.balls = 0;
+      if (nb && next.bowler) {
+        // store previous bowler in card
+        next.bowlingCard = upsertBowler(next.bowlingCard, next.bowler);
+        const existing = next.bowlingCard.find(b => b.name.toLowerCase() === nb.toLowerCase());
+        next.bowler = existing ? { ...existing } : { playerId: `b${Date.now()}`, name: nb, overs: 0, balls: 0, maidens: 0, runs: 0, wickets: 0 };
+      } else if (next.bowler) next.bowler.balls = 0;
     }
-    if (match && (next.oversCompleted >= match.oversLimit || next.wickets >= 10)) {
-      next.status = 'completed';
-      next.resultTextEn = `${batting?.name} ${next.score}/${next.wickets} (${oversText(next.oversCompleted, next.ballsInOver, match.oversLimit)})`;
-      next.resultTextTe = next.resultTextEn;
-      setMatch(match.id, { status: 'completed' });
+    // innings/match end
+    const inningsDone = match && (next.oversCompleted >= match.oversLimit || next.wickets >= 10);
+    if (inningsDone) {
+      // push current players to cards
+      if (next.bowler) next.bowlingCard = upsertBowler(next.bowlingCard, next.bowler);
+      if (next.striker) next.battingCard = upsertBatter(next.battingCard, { ...next.striker, out: next.striker.out || (next.wickets >= 10 ? 'out' : 'not out') });
+      if (next.nonStriker) next.battingCard = upsertBatter(next.battingCard, { ...next.nonStriker, out: next.nonStriker.out || 'not out' });
+
+      if (next.innings === 1) {
+        next.status = 'innings_break';
+        next.firstInningsScore = next.score;
+        next.target = next.score + 1;
+        next.resultTextEn = `${batting?.name} ${next.score}/${next.wickets} (${oversText(next.oversCompleted, next.ballsInOver, match.oversLimit)})`;
+        next.resultTextTe = next.resultTextEn;
+        setMatch(match.id, { status: 'innings_break', battingTeamId: next.battingTeamId, bowlingTeamId: next.bowlingTeamId });
+      } else {
+        next.status = 'completed';
+        const target = next.target ?? (next.firstInningsScore ?? 0) + 1;
+        const first = next.firstInningsScore ?? 0;
+        if (next.score >= target) {
+          const wktsLeft = Math.max(0, 10 - next.wickets);
+          next.resultTextEn = `${batting?.name} won by ${wktsLeft} wickets`;
+          next.resultTextTe = `${batting?.name} ${wktsLeft} వికెట్లతో గెలిచింది`;
+        } else if (next.score === first) {
+          next.resultTextEn = 'Match tied';
+          next.resultTextTe = 'మ్యాచ్ టై అయింది';
+        } else {
+          const runsMargin = first - next.score;
+          next.resultTextEn = `${bowling?.name} won by ${runsMargin} runs`;
+          next.resultTextTe = `${bowling?.name} ${runsMargin} పరుగులతో గెలిచింది`;
+        }
+        setMatch(match.id, { status: 'completed' });
+      }
     }
   }
 
@@ -137,11 +181,62 @@ export function ScorerConsole() {
     if (!state || !match) return;
     if (!window.confirm(t('endInnings') + '?')) return;
     const next: MatchState = structuredClone(state);
-    next.status = 'completed';
-    next.resultTextEn = `${batting?.name} ${next.score}/${next.wickets} (${oversText(next.oversCompleted, next.ballsInOver, match.oversLimit)})`;
-    next.resultTextTe = next.resultTextEn;
-    setMatch(match.id, { status: 'completed' });
-    commit(next, t('endInnings'));
+    if (next.bowler) next.bowlingCard = upsertBowler(next.bowlingCard, next.bowler);
+    if (next.striker) next.battingCard = upsertBatter(next.battingCard, { ...next.striker, out: next.striker.out || 'not out' });
+    if (next.nonStriker) next.battingCard = upsertBatter(next.battingCard, { ...next.nonStriker, out: next.nonStriker.out || 'not out' });
+    if (next.innings === 1) {
+      next.status = 'innings_break';
+      next.firstInningsScore = next.score;
+      next.target = next.score + 1;
+      next.resultTextEn = `${batting?.name} ${next.score}/${next.wickets} (${oversText(next.oversCompleted, next.ballsInOver, match.oversLimit)})`;
+      next.resultTextTe = next.resultTextEn;
+      setMatch(match.id, { status: 'innings_break', battingTeamId: next.battingTeamId, bowlingTeamId: next.bowlingTeamId });
+      commit(next, t('endInnings'));
+    } else {
+      next.status = 'completed';
+      const target = next.target ?? (next.firstInningsScore ?? 0) + 1;
+      const first = next.firstInningsScore ?? 0;
+      if (next.score >= target) {
+        const wktsLeft = Math.max(0, 10 - next.wickets);
+        next.resultTextEn = `${batting?.name} won by ${wktsLeft} wickets`;
+        next.resultTextTe = `${batting?.name} ${wktsLeft} వికెట్లతో గెలిచింది`;
+      } else if (next.score === first) {
+        next.resultTextEn = 'Match tied'; next.resultTextTe = 'మ్యాచ్ టై అయింది';
+      } else {
+        const runsMargin = first - next.score;
+        next.resultTextEn = `${bowling?.name} won by ${runsMargin} runs`;
+        next.resultTextTe = `${bowling?.name} ${runsMargin} పరుగులతో గెలిచింది`;
+      }
+      setMatch(match.id, { status: 'completed' });
+      commit(next, t('endMatch'));
+    }
+  }
+
+  function startSecondInnings() {
+    if (!state || !match) return;
+    const striker = window.prompt('2nd innings striker name:') || 'Striker';
+    const nonStriker = window.prompt('2nd innings non-striker name:') || 'Non-striker';
+    const bowlerName = window.prompt('2nd innings opening bowler name:') || 'Bowler';
+    const next: MatchState = structuredClone(state);
+    const prevBat = next.battingTeamId;
+    const prevBowl = next.bowlingTeamId;
+    next.innings = 2;
+    next.status = 'live';
+    next.battingTeamId = prevBowl;
+    next.bowlingTeamId = prevBat;
+    next.score = 0; next.wickets = 0; next.oversCompleted = 0; next.ballsInOver = 0;
+    next.currentOverBalls = [];
+    next.extras = { wides: 0, noballs: 0, byes: 0, legbyes: 0, total: 0 };
+    next.striker = { playerId: `s${Date.now()}`, name: striker, runs: 0, balls: 0, fours: 0, sixes: 0 };
+    next.nonStriker = { playerId: `n${Date.now()}`, name: nonStriker, runs: 0, balls: 0, fours: 0, sixes: 0 };
+    next.bowler = { playerId: `b${Date.now()}`, name: bowlerName, overs: 0, balls: 0, maidens: 0, runs: 0, wickets: 0 };
+    next.battingCard = [];
+    next.bowlingCard = [];
+    next.firstInningsScore = state.firstInningsScore ?? state.score;
+    next.target = (next.firstInningsScore ?? 0) + 1;
+    next.lastBallLabel = '2nd innings started';
+    setMatch(match.id, { status: 'live', battingTeamId: next.battingTeamId, bowlingTeamId: next.bowlingTeamId });
+    commit(next, '2nd innings started');
   }
 
   const canScore = state.status === 'live';
@@ -190,7 +285,10 @@ export function ScorerConsole() {
       </div>
 
       <div className="card toolbar">
-        <button className="btn btn-danger" onClick={endInnings}>{t('endInnings')}</button>
+        {state.status === 'innings_break' && state.innings === 1 && (
+          <button className="btn btn-primary" onClick={startSecondInnings}>{t('startInnings')} (2nd)</button>
+        )}
+        <button className="btn btn-danger" onClick={endInnings}>{state.innings === 1 ? t('endInnings') : t('endMatch')}</button>
         <Link className="btn" to={`/m/${match.id}`}>{t('watchLive')}</Link>
         <Link className="btn" to="/">{t('home')}</Link>
       </div>
