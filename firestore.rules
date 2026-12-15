@@ -1,0 +1,13 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // MVP starter rules.
+    // Public read so villagers can view live scores without login.
+    // Write is open for quick tournament setup ONLY if you accept PIN-based app gating.
+    // For safer production, require Firebase Auth and restrict writes to scorer/admin users.
+    match /tournaments/{docId} {
+      allow read: if true;
+      allow write: if true;
+    }
+  }
+}
