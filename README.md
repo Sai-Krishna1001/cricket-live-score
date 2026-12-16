@@ -71,6 +71,12 @@ For no-auth MVP (fastest), you can temporarily allow writes but add app-level PI
 allow read, write: if true;
 ```
 
+## Live app
+Hosted on Firebase Hosting: **https://cricket-live-score-1980d.web.app**
+
+Share a match directly, for example: `https://cricket-live-score-1980d.web.app/m/m1`
+Scorers use: `https://cricket-live-score-1980d.web.app/score/m1`
+
 ## Deploy (free)
 ### Vercel
 - Import the GitHub repo in Vercel
@@ -80,11 +86,16 @@ allow read, write: if true;
 - Add Firebase env vars in Vercel project settings
 
 ### Firebase Hosting
+Config is committed in `firebase.json` and `.firebaserc`. Deploy with:
+
 ```bash
+pnpm install
 pnpm build
-# firebase init hosting
-# firebase deploy
+pnpm deploy   # firebase deploy --only hosting --project cricket-live-score-1980d
 ```
+
+Login once with `pnpm exec firebase login`. Env vars are baked in at build time, so a
+redeploy is required after changing `VITE_FIREBASE_*` values.
 
 ## Project structure
 - `src/pages/` - route pages (Home, MatchLive, Scorer, Admin)
