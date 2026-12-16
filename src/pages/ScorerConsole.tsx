@@ -22,7 +22,7 @@ function upsertBowler(card: MatchState['bowlingCard'], bowler: NonNullable<Match
 export function ScorerConsole() {
   const { id } = useParams();
   const { t } = useI18n();
-  const { getMatch, getState, getTeam, setState, setMatch, syncState, syncError, retrySync } = useStore();
+  const { getMatch, getState, getTeam, setState, setMatch, mode, syncState, syncError, retrySync } = useStore();
   const match = getMatch(id);
   const state = getState(id);
   const [history, setHistory] = useState<Snapshot[]>([]);
@@ -300,7 +300,9 @@ export function ScorerConsole() {
         <Link className="btn" to={`/m/${match.id}`}>{t('watchLive')}</Link>
         <Link className="btn" to="/">{t('home')}</Link>
       </div>
-      <div className="tiny muted">Demo scoring mode: saves to this browser (localStorage) and syncs across tabs. Real-time cloud sync is the next integration step (Firebase/Supabase).</div>
+      <div className="tiny muted">{mode === 'firebase'
+        ? 'Cloud sync enabled. Scores update on every phone viewing this link.'
+        : 'Demo scoring mode: saves to this browser (localStorage) and syncs across tabs.'}</div>
     </div>
   );
 }
