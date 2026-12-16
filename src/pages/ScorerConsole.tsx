@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore } from '../lib/store';
-import type { MatchState } from '../lib/types';
+import type { Match, MatchState } from '../lib/types';
 import { BallChip, oversText } from '../components/ScoreBits';
 
 type Snapshot = MatchState;
@@ -22,11 +22,20 @@ function upsertBowler(card: MatchState['bowlingCard'], bowler: NonNullable<Match
 export function ScorerConsole() {
   const { id } = useParams();
   const { t } = useI18n();
-  const { getMatch, getState, getTeam, setState, setMatch, mode, syncState, syncError, retrySync } = useStore();
+  const { getMatch, getState, getTeam, players, setState, updateMatchAndState, mode, syncState, syncError, retrySync } = useStore();
   const match = getMatch(id);
   const state = getState(id);
   const [history, setHistory] = useState<Snapshot[]>([]);
   const [msg, setMsg] = useState('');
+  const [secondSetup, setSecondSetup] = useState(false);
+  const [s2Striker, setS2Striker] = useState('');
+  const [s2NonStriker, setS2NonStriker] = useState('');
+  const [s2Bowler, setS2Bowler] = useState('');
+  const [s2NewStriker, setS2NewStriker] = useState('');
+  const [s2NewNonStriker, setS2NewNonStriker] = useState('');
+  const [s2NewBowler, setS2NewBowler] = useState('');
+  const [nextBatsmanId, setNextBatsmanId] = useState('');
+  const [nextBowlerId, setNextBowlerId] = useState('');
 
   const authed = id ? sessionStorage.getItem(`scorer:${id}`) === '1' : false;
   if (!match) return <div className="card">Match not found.</div>;
@@ -36,9 +45,11 @@ export function ScorerConsole() {
   const batting = getTeam(state.battingTeamId);
   const bowling = getTeam(state.bowlingTeamId);
 
-  function commit(next: MatchState, label: string) {
+  function commit(next: MatchState, label: string, patch?: Partial<Match>) {
     setHistory(h => [...h.slice(-30), state!]);
-    setState(match!.id, { ...next, lastBallLabel: label, lastUpdatedAt: new Date().toISOString() });
+    const stamped = { ...next, lastBallLabel: label, lastUpdatedAt: new Date().toISOString() };
+    if (patch) updateMatchAndState(match!.id, patch, stamped);
+    else setState(match!.id, stamped);
     setMsg(label);
   }
 
@@ -62,8 +73,8 @@ export function ScorerConsole() {
     }
     next.ballsInOver += 1;
     if (runs % 2 === 1) swap(next);
-    endOverIfNeeded(next, state);
-    commit(next, `${runs} ${t('runs')}`);
+    const patch = endOverIfNeeded(next, state);
+    commit(next, `${runs} ${t('runs')}`, patch);
   }
 
   function addExtra(kind: 'wide' | 'noball' | 'bye' | 'legbye', runs = 1) {
@@ -76,6 +87,7 @@ export function ScorerConsole() {
     next.currentOverBalls = [...next.currentOverBalls, kind === 'wide' ? 'Wd' : kind === 'noball' ? 'Nb' : kind === 'bye' ? `B${runs}` : `Lb${runs}`];
     if (next.bowler) next.bowler.runs += runs;
     // wides/noballs are not legal balls in this simple model; byes/legbyes are legal
+    let patch: Partial<Match> | undefined;
     if (kind === 'bye' || kind === 'legbye') {
       if (next.striker) next.striker.balls += 1;
       if (next.bowler) {
@@ -86,22 +98,25 @@ export function ScorerConsole() {
       }
       next.ballsInOver += 1;
       if (runs % 2 === 1) swap(next);
-      endOverIfNeeded(next, state);
     }
-    commit(next, label);
+    patch = endOverIfNeeded(next, state);
+    commit(next, label, patch);
   }
 
   function addWicket() {
     if (!state) return;
-    const name = window.prompt('New batsman name (leave blank to keep same slot):') || '';
+    const nextBatsman = players.find(p => p.id === nextBatsmanId);
     const next: MatchState = structuredClone(state);
     next.wickets += 1;
     next.currentOverBalls = [...next.currentOverBalls, 'W'];
     if (next.striker) {
       next.striker.balls += 1;
       next.battingCard = [...next.battingCard, { ...next.striker, out: 'out' }];
-      next.striker = { playerId: `p${Date.now()}`, name: name || `Batsman ${next.wickets + 2}`, runs: 0, balls: 0, fours: 0, sixes: 0 };
+      next.striker = nextBatsman
+        ? { playerId: nextBatsman.id, name: nextBatsman.name, runs: 0, balls: 0, fours: 0, sixes: 0 }
+        : { playerId: `p${Date.now()}`, name: `Batsman ${next.wickets + 2}`, runs: 0, balls: 0, fours: 0, sixes: 0 };
     }
+    setNextBatsmanId('');
     if (next.bowler) {
       const prevBalls = state.bowler ? state.bowler.overs * 6 + state.bowler.balls : 0;
       const total = prevBalls + 1;
@@ -110,27 +125,30 @@ export function ScorerConsole() {
       next.bowler.balls = total % 6;
     }
     next.ballsInOver += 1;
-    endOverIfNeeded(next, state);
-    commit(next, 'WICKET');
+    const patch = endOverIfNeeded(next, state);
+    commit(next, 'WICKET', patch);
   }
 
   function swap(next: MatchState) {
     const s = next.striker; next.striker = next.nonStriker; next.nonStriker = s;
   }
 
-  function endOverIfNeeded(next: MatchState, _prev: MatchState) {
+  function endOverIfNeeded(next: MatchState, _prev: MatchState): Partial<Match> | undefined {
+    let matchPatch: Partial<Match> | undefined;
     if (next.ballsInOver >= 6) {
       next.oversCompleted += 1;
       next.ballsInOver = 0;
       next.currentOverBalls = [];
       swap(next);
-      const nb = window.prompt(t('overComplete'), next.bowler?.name || '');
-      if (nb && next.bowler) {
+      if (next.bowler) {
         // store previous bowler in card
         next.bowlingCard = upsertBowler(next.bowlingCard, next.bowler);
-        const existing = next.bowlingCard.find(b => b.name.toLowerCase() === nb.toLowerCase());
-        next.bowler = existing ? { ...existing } : { playerId: `b${Date.now()}`, name: nb, overs: 0, balls: 0, maidens: 0, runs: 0, wickets: 0 };
-      } else if (next.bowler) next.bowler.balls = 0;
+        const nb = players.find(p => p.id === nextBowlerId);
+        next.bowler = nb
+          ? { playerId: nb.id, name: nb.name, overs: 0, balls: 0, maidens: 0, runs: 0, wickets: 0 }
+          : { ...next.bowler, balls: 0 };
+        setNextBowlerId('');
+      }
     }
     // innings/match end
     const inningsDone = match && (next.oversCompleted >= match.oversLimit || next.wickets >= 10);
@@ -146,7 +164,7 @@ export function ScorerConsole() {
         next.target = next.score + 1;
         next.resultTextEn = `${batting?.name} ${next.score}/${next.wickets} (${oversText(next.oversCompleted, next.ballsInOver, match.oversLimit)})`;
         next.resultTextTe = next.resultTextEn;
-        setMatch(match.id, { status: 'innings_break', battingTeamId: next.battingTeamId, bowlingTeamId: next.bowlingTeamId });
+        matchPatch = { status: 'innings_break', battingTeamId: next.battingTeamId, bowlingTeamId: next.bowlingTeamId };
       } else {
         next.status = 'completed';
         const target = next.target ?? (next.firstInningsScore ?? 0) + 1;
@@ -163,9 +181,10 @@ export function ScorerConsole() {
           next.resultTextEn = `${bowling?.name} won by ${runsMargin} runs`;
           next.resultTextTe = `${bowling?.name} ${runsMargin} పరుగులతో గెలిచింది`;
         }
-        setMatch(match.id, { status: 'completed' });
+        matchPatch = { status: 'completed' };
       }
     }
+    return matchPatch;
   }
 
   function undo() {
@@ -190,8 +209,7 @@ export function ScorerConsole() {
       next.target = next.score + 1;
       next.resultTextEn = `${batting?.name} ${next.score}/${next.wickets} (${oversText(next.oversCompleted, next.ballsInOver, match.oversLimit)})`;
       next.resultTextTe = next.resultTextEn;
-      setMatch(match.id, { status: 'innings_break', battingTeamId: next.battingTeamId, bowlingTeamId: next.bowlingTeamId });
-      commit(next, t('endInnings'));
+      commit(next, t('endInnings'), { status: 'innings_break', battingTeamId: next.battingTeamId, bowlingTeamId: next.bowlingTeamId });
     } else {
       next.status = 'completed';
       const target = next.target ?? (next.firstInningsScore ?? 0) + 1;
@@ -207,16 +225,36 @@ export function ScorerConsole() {
         next.resultTextEn = `${bowling?.name} won by ${runsMargin} runs`;
         next.resultTextTe = `${bowling?.name} ${runsMargin} పరుగులతో గెలిచింది`;
       }
-      setMatch(match.id, { status: 'completed' });
-      commit(next, t('endMatch'));
+      commit(next, t('endMatch'), { status: 'completed' });
     }
   }
 
-  function startSecondInnings() {
+  function openSecondSetup() {
+    if (!state) return;
+    const chase = players.filter(p => p.teamId === state.bowlingTeamId);
+    const defend = players.filter(p => p.teamId === state.battingTeamId);
+    setS2Striker(chase[0]?.id || '');
+    setS2NonStriker(chase[1]?.id || '');
+    setS2Bowler(defend[0]?.id || '');
+    setS2NewStriker(''); setS2NewNonStriker(''); setS2NewBowler('');
+    setSecondSetup(true);
+  }
+
+  function pickPlayer(sel: string, typed: string) {
+    if (sel !== '__new__') {
+      const p = players.find(x => x.id === sel);
+      return p ? { playerId: p.id, name: p.name } : null;
+    }
+    const name = typed.trim();
+    return name ? { playerId: `new_${Date.now()}`, name } : null;
+  }
+
+  function confirmSecond() {
     if (!state || !match) return;
-    const striker = window.prompt('2nd innings striker name:') || 'Striker';
-    const nonStriker = window.prompt('2nd innings non-striker name:') || 'Non-striker';
-    const bowlerName = window.prompt('2nd innings opening bowler name:') || 'Bowler';
+    const striker = pickPlayer(s2Striker, s2NewStriker);
+    const nonStriker = pickPlayer(s2NonStriker, s2NewNonStriker);
+    const bowler = pickPlayer(s2Bowler, s2NewBowler);
+    if (!striker || !nonStriker || !bowler || striker.playerId === nonStriker.playerId) { setMsg(t('selectPlayer')); return; }
     const next: MatchState = structuredClone(state);
     const prevBat = next.battingTeamId;
     const prevBowl = next.bowlingTeamId;
@@ -227,16 +265,30 @@ export function ScorerConsole() {
     next.score = 0; next.wickets = 0; next.oversCompleted = 0; next.ballsInOver = 0;
     next.currentOverBalls = [];
     next.extras = { wides: 0, noballs: 0, byes: 0, legbyes: 0, total: 0 };
-    next.striker = { playerId: `s${Date.now()}`, name: striker, runs: 0, balls: 0, fours: 0, sixes: 0 };
-    next.nonStriker = { playerId: `n${Date.now()}`, name: nonStriker, runs: 0, balls: 0, fours: 0, sixes: 0 };
-    next.bowler = { playerId: `b${Date.now()}`, name: bowlerName, overs: 0, balls: 0, maidens: 0, runs: 0, wickets: 0 };
+    next.striker = { ...striker, runs: 0, balls: 0, fours: 0, sixes: 0 };
+    next.nonStriker = { ...nonStriker, runs: 0, balls: 0, fours: 0, sixes: 0 };
+    next.bowler = { ...bowler, overs: 0, balls: 0, maidens: 0, runs: 0, wickets: 0 };
     next.battingCard = [];
     next.bowlingCard = [];
     next.firstInningsScore = state.firstInningsScore ?? state.score;
     next.target = (next.firstInningsScore ?? 0) + 1;
     next.lastBallLabel = '2nd innings started';
-    setMatch(match.id, { status: 'live', battingTeamId: next.battingTeamId, bowlingTeamId: next.bowlingTeamId });
-    commit(next, '2nd innings started');
+    setSecondSetup(false);
+    commit(next, '2nd innings started', { status: 'live', battingTeamId: next.battingTeamId, bowlingTeamId: next.bowlingTeamId });
+  }
+
+  function secondField(label: string, value: string, setValue: (v: string) => void, typed: string, setTyped: (v: string) => void, roster: typeof players) {
+    return (
+      <div className="field">
+        <label>{label}</label>
+        <select value={value} onChange={e => setValue(e.target.value)}>
+          <option value="">{t('selectPlayer')}</option>
+          {roster.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          <option value="__new__">{t('typeNewName')}</option>
+        </select>
+        {value === '__new__' && <input value={typed} onChange={e => setTyped(e.target.value)} placeholder={t('typeNewName')} />}
+      </div>
+    );
   }
 
   const canScore = state.status === 'live';
@@ -277,6 +329,27 @@ export function ScorerConsole() {
         {syncState === 'error' && <div className="notice small">{syncError}</div>}
       </div>
 
+      {canScore && (
+        <div className="card stack">
+          <div className="section-title" style={{ margin: 0 }}>{t('selectPlayers')}</div>
+          <div className="tiny muted">{t('lineupHint')}</div>
+          <div className="field">
+            <label>{t('newBatsman')} ({batting?.name})</label>
+            <select value={nextBatsmanId} onChange={e => setNextBatsmanId(e.target.value)}>
+              <option value="">{t('selectPlayer')}</option>
+              {players.filter(p => p.teamId === state.battingTeamId && p.id !== state.striker?.playerId && p.id !== state.nonStriker?.playerId).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label>{t('nextBowler')} ({bowling?.name})</label>
+            <select value={nextBowlerId} onChange={e => setNextBowlerId(e.target.value)}>
+              <option value="">{t('selectPlayer')}</option>
+              {players.filter(p => p.teamId === state.bowlingTeamId).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </div>
+        </div>
+      )}
+
       <div className="card stack">
         <div className="grid3">
           {[0, 1, 2, 3, 4, 6].map(r => (
@@ -292,9 +365,23 @@ export function ScorerConsole() {
         <button className="score-btn wicket" disabled={!canScore} onClick={addWicket}>{t('wicket')}</button>
       </div>
 
+      {secondSetup && (
+        <div className="card stack">
+          <h2 className="section-title" style={{ margin: 0 }}>{t('selectPlayers')}</h2>
+          <div className="tiny muted">{getTeam(state.battingTeamId)?.name} {t('vs')} {getTeam(state.bowlingTeamId)?.name} • {t('target')} {state.target}</div>
+          {secondField(t('striker'), s2Striker, setS2Striker, s2NewStriker, setS2NewStriker, players.filter(p => p.teamId === state.bowlingTeamId))}
+          {secondField(t('nonStriker'), s2NonStriker, setS2NonStriker, s2NewNonStriker, setS2NewNonStriker, players.filter(p => p.teamId === state.bowlingTeamId))}
+          {secondField(t('openingBowler'), s2Bowler, setS2Bowler, s2NewBowler, setS2NewBowler, players.filter(p => p.teamId === state.battingTeamId))}
+          <div className="toolbar">
+            <button className="btn btn-primary" onClick={confirmSecond}>{t('confirm')}</button>
+            <button className="btn" onClick={() => setSecondSetup(false)}>{t('cancel')}</button>
+          </div>
+        </div>
+      )}
+
       <div className="card toolbar">
         {state.status === 'innings_break' && state.innings === 1 && (
-          <button className="btn btn-primary" onClick={startSecondInnings}>{t('startInnings')} (2nd)</button>
+          <button className="btn btn-primary" onClick={openSecondSetup}>{t('startInnings')} (2nd)</button>
         )}
         <button className="btn btn-danger" onClick={endInnings}>{state.innings === 1 ? t('endInnings') : t('endMatch')}</button>
         <Link className="btn" to={`/m/${match.id}`}>{t('watchLive')}</Link>

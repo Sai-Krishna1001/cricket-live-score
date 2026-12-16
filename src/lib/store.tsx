@@ -47,6 +47,7 @@ type Store = DB & {
   getState: (id?: string) => MatchState | undefined;
   setState: (id: string, next: MatchState) => void;
   setMatch: (id: string, patch: Partial<Match>) => void;
+  updateMatchAndState: (id: string, patch: Partial<Match>, state: MatchState) => void;
   upsertTeam: (team: Team) => void;
   deleteTeam: (id: string) => void;
   upsertPlayer: (player: Player) => void;
@@ -54,6 +55,7 @@ type Store = DB & {
   upsertMatch: (match: Match) => void;
   deleteMatch: (id: string) => void;
   setTournament: (patch: Partial<Tournament>) => void;
+  applySetup: (setup: { tournament: Tournament; teams: Team[]; players: Player[]; matches: Match[] }) => void;
   resetDemo: () => void;
 };
 
@@ -138,6 +140,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     getState: (id) => (id ? dbState.states[id] : undefined),
     setState: (id, next) => commit({ ...dbState, states: { ...dbState.states, [id]: next } }),
     setMatch: (id, patch) => commit({ ...dbState, matches: dbState.matches.map(m => m.id === id ? { ...m, ...patch } : m) }),
+    updateMatchAndState: (id, patch, state) => commit({
+      ...dbState,
+      matches: dbState.matches.map(m => m.id === id ? { ...m, ...patch } : m),
+      states: { ...dbState.states, [id]: state },
+    }),
     upsertTeam: (team) => commit({ ...dbState, teams: dbState.teams.some(t => t.id === team.id) ? dbState.teams.map(t => t.id === team.id ? team : t) : [...dbState.teams, team] }),
     deleteTeam: (id) => commit({ ...dbState, teams: dbState.teams.filter(t => t.id !== id), players: dbState.players.filter(p => p.teamId !== id) }),
     upsertPlayer: (player) => commit({ ...dbState, players: dbState.players.some(p => p.id === player.id) ? dbState.players.map(p => p.id === player.id ? player : p) : [...dbState.players, player] }),
@@ -145,6 +152,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     upsertMatch: (match) => commit({ ...dbState, matches: dbState.matches.some(m => m.id === match.id) ? dbState.matches.map(m => m.id === match.id ? match : m) : [...dbState.matches, match].sort((a,b)=>a.scheduledAt.localeCompare(b.scheduledAt)) }),
     deleteMatch: (id) => { const { [id]: _, ...rest } = dbState.states; commit({ ...dbState, matches: dbState.matches.filter(m => m.id !== id), states: rest }); },
     setTournament: (patch) => commit({ ...dbState, tournament: { ...dbState.tournament, ...patch } }),
+    applySetup: ({ tournament, teams: nextTeams, players: nextPlayers, matches: nextMatches }) => {
+      const sorted = [...nextMatches].sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
+      const kept = new Set(sorted.map(m => m.id));
+      const states = Object.keys(dbState.states).reduce<Record<string, MatchState>>((acc, id) => {
+        if (kept.has(id)) acc[id] = dbState.states[id];
+        return acc;
+      }, {});
+      commit({ ...dbState, tournament, teams: nextTeams, players: nextPlayers, matches: sorted, states });
+    },
     resetDemo: () => commit(seedDb()),
   }), [dbState, ready, syncState, syncError]);
 

@@ -5,7 +5,7 @@ import { StatusPill, formatTime, shareWhatsApp } from '../components/ScoreBits';
 
 export function AdminDashboard() {
   const { t, lang } = useI18n();
-  const { tournament, teams, matches, getTeam, points, resetDemo } = useStore();
+  const { tournament, teams, players, matches, getTeam, points, resetDemo } = useStore();
   const authed = sessionStorage.getItem('admin') === '1';
   if (!authed) return <div className="card stack"><div>{t('adminOnly')}</div><Link className="btn btn-primary" to="/admin">{t('login')}</Link></div>;
 
@@ -16,7 +16,10 @@ export function AdminDashboard() {
           <h1 className="page-title">{t('admin')} {t('dashboard')}</h1>
           <div className="muted">{lang === 'te' ? tournament.nameTe : tournament.nameEn}</div>
         </div>
-        <button className="btn" onClick={() => { resetDemo(); location.reload(); }}>Reset demo data</button>
+        <div className="toolbar">
+          <Link className="btn btn-primary" to="/admin/setup">{t('editSetup')}</Link>
+          <button className="btn" onClick={() => { if (window.confirm('Reset all tournament data to demo?')) { resetDemo(); location.reload(); } }}>Reset demo data</button>
+        </div>
       </div>
 
       <section className="card stack">
@@ -25,11 +28,11 @@ export function AdminDashboard() {
           {teams.map(team => (
             <div key={team.id} className="row between" style={{ padding: '8px 0', borderBottom: '1px solid var(--line)' }}>
               <div><strong>{team.shortName}</strong> <span className="muted">{team.name}</span></div>
-              <span className="tiny muted">{team.id}</span>
+              <span className="tiny muted">{players.filter(p => p.teamId === team.id).length} {t('players')}</span>
             </div>
           ))}
         </div>
-        <div className="tiny muted">Team/player editing and create forms come next (wired to Firestore in build step).</div>
+        <div className="tiny muted">{teams.length} {t('teams')} • {players.length} {t('players')} • <Link to="/admin/setup" style={{ textDecoration: 'underline' }}>{t('editSetup')}</Link></div>
       </section>
 
       <section className="card stack">

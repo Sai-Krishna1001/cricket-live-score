@@ -3,11 +3,12 @@
 Mobile-first web app for live cricket scores during a village Pongal tournament.
 
 ## What it supports
-- Ball-by-ball scoring from scorer phones (PIN-gated)
+- Guided admin setup wizard: tournament details, teams, player dropdowns, match count, overs, schedule
+- Ball-by-ball scoring from scorer phones (PIN-gated), with player dropdowns
 - Public live score page with instant updates (no refresh)
 - English + Telugu UI toggle (`EN | తెలుగు`)
 - One-ground schedule, live/upcoming/completed matches
-- Player names (striker/non-striker/bowler)
+- Toss, 2nd-innings chase, automatic results
 - Automatic points table + NRR
 - WhatsApp share link/message
 
@@ -25,6 +26,17 @@ pnpm dev
 ## Demo access
 - Scorer PIN: `1234`
 - Admin PIN: `9999`
+
+## Set up a tournament (admin)
+1. Open `/admin`, enter admin PIN `9999`, then open **Edit tournament setup**.
+2. **Details** — name (EN/TE), village, dates, default overs, venue, scorer PIN, points.
+3. **Teams & Players** — add teams, then select a team and paste player names (one per line or comma-separated).
+4. **Matches** — choose match count, first match time and gap; fixtures are generated automatically and can be edited individually.
+5. **Review** — check everything, then **Save setup**. All viewers and scorers update instantly.
+
+You can return to `/admin/setup` anytime to edit. Existing match scores are kept for matches you leave in the schedule.
+
+Direct link: `https://cricket-live-score-1980d.web.app/admin/setup`
 
 ## Enable real-time sync (Firebase)
 1. Create a Firebase project.
@@ -98,7 +110,7 @@ Login once with `pnpm exec firebase login`. Env vars are baked in at build time,
 redeploy is required after changing `VITE_FIREBASE_*` values.
 
 ## Project structure
-- `src/pages/` - route pages (Home, MatchLive, Scorer, Admin)
+- `src/pages/` - route pages (Home, MatchLive, Scorer, Admin, `AdminSetup` wizard)
 - `src/lib/store.tsx` - app state + Firestore realtime sync/local fallback
 - `src/lib/cricket.ts` - points/NRR calculations
 - `src/lib/i18n.tsx` - EN/TE strings
@@ -107,8 +119,7 @@ redeploy is required after changing `VITE_FIREBASE_*` values.
 
 ## Next hardening steps
 - Move score updates to idempotent ball-event writes (transaction/cloud function)
-- Add proper auth (Firebase Auth) for scorers/admin
-- Add admin CRUD forms (teams/players/fixtures)
-- Add 2nd-innings chase flow and manual correction UI
+- Add proper auth (Firebase Auth) for scorers/admin; replace app-level PIN checks with security rules
+- Add manual correction UI with audit log
 - Add offline queue for scorer actions
 - Add tests for scoring/NRR edge cases

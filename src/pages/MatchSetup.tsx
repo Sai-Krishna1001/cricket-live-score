@@ -2,43 +2,116 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore } from '../lib/store';
-import type { MatchState } from '../lib/types';
+import { uid } from '../lib/id';
+import type { BatterStats, BowlerStats, MatchState } from '../lib/types';
+
+const NEW = '__new__';
+
+type Pick = { playerId: string; name: string };
 
 export function MatchSetup() {
   const { id } = useParams();
   const nav = useNavigate();
   const { t } = useI18n();
-  const { getMatch, getTeam, players, setState, setMatch } = useStore();
+  const { getMatch, getTeam, players, updateMatchAndState } = useStore();
   const match = getMatch(id);
   const a = getTeam(match?.teamAId);
   const b = getTeam(match?.teamBId);
-  const teamAPlayers = players.filter(p => p.teamId === match?.teamAId);
-  const teamBPlayers = players.filter(p => p.teamId === match?.teamBId);
-  const [battingTeamId, setBattingTeamId] = useState(match?.teamAId || '');
-  const [striker, setStriker] = useState(teamAPlayers[0]?.name || '');
-  const [nonStriker, setNonStriker] = useState(teamAPlayers[1]?.name || '');
-  const bowlingTeamId = battingTeamId === match?.teamAId ? match?.teamBId : match?.teamAId;
-  const bowlingPlayers = battingTeamId === match?.teamAId ? teamBPlayers : teamAPlayers;
-  const [bowler, setBowler] = useState(bowlingPlayers[0]?.name || '');
+
+  const initialToss = match?.tossWinnerTeamId || match?.teamAId || '';
+  const initialDecision = match?.tossDecision || 'bat';
+  const initialBatting = initialDecision === 'bat' ? initialToss : (initialToss === match?.teamAId ? match?.teamBId : match?.teamAId) || '';
+  const initialBowling = initialDecision === 'bowl' ? initialToss : (initialToss === match?.teamAId ? match?.teamBId : match?.teamAId) || '';
+
+  const [tossWinner, setTossWinner] = useState(initialToss);
+  const [decision, setDecision] = useState<'bat' | 'bowl'>(initialDecision);
+  const [strikerSel, setStrikerSel] = useState(players.find(p => p.teamId === initialBatting)?.id || '');
+  const [nonStrikerSel, setNonStrikerSel] = useState(players.filter(p => p.teamId === initialBatting)[1]?.id || '');
+  const [bowlerSel, setBowlerSel] = useState(players.find(p => p.teamId === initialBowling)?.id || '');
+  const [strikerNew, setStrikerNew] = useState('');
+  const [nonStrikerNew, setNonStrikerNew] = useState('');
+  const [bowlerNew, setBowlerNew] = useState('');
+  const [error, setError] = useState('');
+
   if (!match || !a || !b) return <div className="card">Match not found.</div>;
+
+  const other = (teamId: string) => teamId === match.teamAId ? match.teamBId : match.teamAId;
+  const battingTeamId = decision === 'bat' ? tossWinner : other(tossWinner);
+  const bowlingTeamId = other(battingTeamId);
+  const batPlayers = players.filter(p => p.teamId === battingTeamId);
+  const bowlPlayers = players.filter(p => p.teamId === bowlingTeamId);
+
+  function resetPlayers(winner: string, choice: 'bat' | 'bowl') {
+    const batting = choice === 'bat' ? winner : other(winner);
+    const bowling = other(batting);
+    const strike = players.find(p => p.teamId === batting);
+    setStrikerSel(strike?.id || '');
+    setNonStrikerSel(players.find(p => p.teamId === batting && p.id !== strike?.id)?.id || '');
+    setBowlerSel(players.find(p => p.teamId === bowling)?.id || '');
+    setStrikerNew(''); setNonStrikerNew(''); setBowlerNew('');
+  }
+
+  function chooseWinner(teamId: string) {
+    setTossWinner(teamId);
+    resetPlayers(teamId, decision);
+  }
+
+  function chooseDecision(next: 'bat' | 'bowl') {
+    setDecision(next);
+    resetPlayers(tossWinner, next);
+  }
+
+  function resolve(sel: string, typed: string): Pick | null {
+    if (sel === NEW) {
+      const name = typed.trim();
+      return name ? { playerId: uid('p'), name } : null;
+    }
+    const p = players.find(x => x.id === sel);
+    return p ? { playerId: p.id, name: p.name } : null;
+  }
 
   function start(e: React.FormEvent) {
     e.preventDefault();
     if (!match) return;
-    if (!striker || !nonStriker || !bowler || striker === nonStriker) return;
+    const striker = resolve(strikerSel, strikerNew);
+    const nonStriker = resolve(nonStrikerSel, nonStrikerNew);
+    const bowler = resolve(bowlerSel, bowlerNew);
+    if (!striker || !nonStriker || !bowler) { setError(t('selectPlayer')); return; }
+    if (striker.playerId === nonStriker.playerId) { setError(t('selectPlayer')); return; }
+    setError('');
     const now = new Date().toISOString();
+    const batter = (p: Pick): BatterStats => ({ ...p, runs: 0, balls: 0, fours: 0, sixes: 0 });
+    const bowl: BowlerStats = { ...bowler, overs: 0, balls: 0, maidens: 0, runs: 0, wickets: 0 };
     const state: MatchState = {
-      matchId: match.id, status: 'live', innings: 1, battingTeamId: battingTeamId || match.teamAId, bowlingTeamId: bowlingTeamId || match.teamBId,
+      matchId: match.id, status: 'live', innings: 1,
+      battingTeamId, bowlingTeamId,
       score: 0, wickets: 0, oversCompleted: 0, ballsInOver: 0,
-      striker: { playerId: 's1', name: striker, runs: 0, balls: 0, fours: 0, sixes: 0 },
-      nonStriker: { playerId: 's2', name: nonStriker, runs: 0, balls: 0, fours: 0, sixes: 0 },
-      bowler: { playerId: 'b1', name: bowler, overs: 0, balls: 0, maidens: 0, runs: 0, wickets: 0 },
+      striker: batter(striker), nonStriker: batter(nonStriker), bowler: bowl,
       currentOverBalls: [], extras: { wides: 0, noballs: 0, byes: 0, legbyes: 0, total: 0 },
       battingCard: [], bowlingCard: [], lastBallLabel: 'Match started', lastUpdatedAt: now,
     };
-    setState(match.id, state);
-    setMatch(match.id, { status: 'live', battingTeamId: battingTeamId || match.teamAId, bowlingTeamId: bowlingTeamId || match.teamBId });
+    updateMatchAndState(match.id, {
+      status: 'live',
+      tossWinnerTeamId: tossWinner,
+      tossDecision: decision,
+      battingTeamId,
+      bowlingTeamId,
+    }, state);
     nav(`/score/${match.id}/console`);
+  }
+
+  function playerField(label: string, value: string, setValue: (v: string) => void, typed: string, setTyped: (v: string) => void, roster: typeof players) {
+    return (
+      <div className="field">
+        <label>{label}</label>
+        <select value={value} onChange={e => setValue(e.target.value)}>
+          <option value="">{t('selectPlayer')}</option>
+          {roster.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          <option value={NEW}>{t('typeNewName')}</option>
+        </select>
+        {value === NEW && <input value={typed} onChange={e => setTyped(e.target.value)} placeholder={t('typeNewName')} />}
+      </div>
+    );
   }
 
   return (
@@ -46,33 +119,43 @@ export function MatchSetup() {
       <div className="between">
         <div>
           <h1 className="page-title">{t('setupMatch')}</h1>
-          <div className="muted">{a.name} {t('vs')} {b.name}</div>
+          <div className="muted">{a.name} {t('vs')} {b.name} • {match.oversLimit} {t('overs')}</div>
         </div>
         <Link to="/score" className="btn">{t('back')}</Link>
       </div>
+
+      {batPlayers.length < 2 || bowlPlayers.length < 1 ? (
+        <div className="notice error small">
+          {t('needPlayers')} <Link to="/admin/setup" style={{ textDecoration: 'underline' }}>{t('editSetup')}</Link>
+        </div>
+      ) : null}
+
       <form className="card stack" onSubmit={start}>
-        <div className="field">
-          <label>{t('batting')} {t('team')}</label>
-          <select value={battingTeamId} onChange={e => setBattingTeamId(e.target.value)}>
-            <option value={match.teamAId}>{a.name}</option>
-            <option value={match.teamBId}>{b.name}</option>
-          </select>
+        <div className="grid2 form-grid">
+          <div className="field">
+            <label>{t('toss')}</label>
+            <select value={tossWinner} onChange={e => chooseWinner(e.target.value)}>
+              <option value={match.teamAId}>{a.name}</option>
+              <option value={match.teamBId}>{b.name}</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>{t('choseTo')}</label>
+            <select value={decision} onChange={e => chooseDecision(e.target.value as 'bat' | 'bowl')}>
+              <option value="bat">{t('bat')}</option>
+              <option value="bowl">{t('bowl')}</option>
+            </select>
+          </div>
         </div>
+        <div className="notice small">{t('batting')}: <strong>{getTeam(battingTeamId)?.name}</strong> • {t('bowling')}: <strong>{getTeam(bowlingTeamId)?.name}</strong></div>
+
+        <div className="divider" />
         <div className="notice small">{t('selectPlayers')}</div>
-        <div className="field">
-          <label>{t('striker')}</label>
-          <input value={striker} onChange={e => setStriker(e.target.value)} list="bat-list" placeholder="Ravi" />
-        </div>
-        <div className="field">
-          <label>{t('nonStriker')}</label>
-          <input value={nonStriker} onChange={e => setNonStriker(e.target.value)} list="bat-list" placeholder="Kumar" />
-        </div>
-        <div className="field">
-          <label>{t('openingBowler')}</label>
-          <input value={bowler} onChange={e => setBowler(e.target.value)} list="bowl-list" placeholder="Suresh" />
-        </div>
-        <datalist id="bat-list">{(battingTeamId === match.teamAId ? teamAPlayers : teamBPlayers).map(p => <option key={p.id} value={p.name} />)}</datalist>
-        <datalist id="bowl-list">{bowlingPlayers.map(p => <option key={p.id} value={p.name} />)}</datalist>
+        {playerField(t('striker'), strikerSel, setStrikerSel, strikerNew, setStrikerNew, batPlayers)}
+        {playerField(t('nonStriker'), nonStrikerSel, setNonStrikerSel, nonStrikerNew, setNonStrikerNew, batPlayers)}
+        {playerField(t('openingBowler'), bowlerSel, setBowlerSel, bowlerNew, setBowlerNew, bowlPlayers)}
+
+        {error && <div className="notice error small">{error}</div>}
         <button className="btn btn-primary btn-block" type="submit">{t('startInnings')}</button>
       </form>
     </div>

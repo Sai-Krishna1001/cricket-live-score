@@ -9,6 +9,7 @@ import { ScorerConsole } from './pages/ScorerConsole';
 import { MatchSetup } from './pages/MatchSetup';
 import { AdminEntry } from './pages/AdminEntry';
 import { AdminDashboard } from './pages/AdminDashboard';
+import { AdminSetup } from './pages/AdminSetup';
 
 export default function App() {
   return (
@@ -25,6 +26,7 @@ export default function App() {
               <Route path="/score/:id/console" element={<ScorerConsole />} />
               <Route path="/admin" element={<AdminEntry />} />
               <Route path="/admin/dashboard" element={<AdminDashboard />} />
+              <Route path="/admin/setup" element={<AdminSetup />} />
             </Route>
           </Routes>
         </BrowserRouter>
