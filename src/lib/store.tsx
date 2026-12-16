@@ -39,6 +39,9 @@ function saveLocal(dbData: DB) { localStorage.setItem(KEY, JSON.stringify(dbData
 type Store = DB & {
   mode: 'local' | 'firebase';
   ready: boolean;
+  syncState: 'ok' | 'saving' | 'error';
+  syncError: string;
+  retrySync: () => void;
   getTeam: (id?: string) => Team | undefined;
   getMatch: (id?: string) => Match | undefined;
   getState: (id?: string) => MatchState | undefined;
@@ -59,6 +62,8 @@ const Ctx = createContext<Store | null>(null);
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [dbState, setDbState] = useState<DB>(loadLocal);
   const [ready, setReady] = useState(!hasFirebase);
+  const [syncState, setSyncState] = useState<'ok' | 'saving' | 'error'>(hasFirebase ? 'saving' : 'ok');
+  const [syncError, setSyncError] = useState('');
 
   // Firebase realtime subscription
   useEffect(() => {
@@ -68,15 +73,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (snap.exists()) {
         const data = snap.data() as DB;
         setDbState({ ...data, points: calcPoints(data.matches, data.states, data.teams, data.tournament) });
+        setSyncState('ok');
+        setSyncError('');
       } else {
         // seed remote doc on first run
         const seeded = seedDb();
-        void setDoc(ref, seeded);
+        void setDoc(ref, seeded).catch((err: unknown) => {
+          console.error('Firestore seed write error', err);
+          setSyncState('error');
+          setSyncError(err instanceof Error ? err.message : String(err));
+        });
         setDbState(seeded);
       }
       setReady(true);
     }, (err) => {
       console.error('Firestore subscription error', err);
+      setSyncState('error');
+      setSyncError(err instanceof Error ? err.message : String(err));
       setReady(true); // fall back to local state already loaded
     });
     return () => unsub();
@@ -94,16 +107,32 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   function commit(next: DB) {
     const withPoints = { ...next, points: calcPoints(next.matches, next.states, next.teams, next.tournament) };
     setDbState(withPoints);
-    if (hasFirebase && db) {
-      const ref = doc(db, DOC_PATH[0], DOC_PATH[1]);
-      void setDoc(ref, withPoints);
+    if (!hasFirebase || !db) {
+      setSyncState('ok');
+      setSyncError('');
+      return;
     }
+    setSyncState('saving');
+    const ref = doc(db, DOC_PATH[0], DOC_PATH[1]);
+    void setDoc(ref, withPoints).then(() => {
+      setSyncState('ok');
+      setSyncError('');
+    }).catch((err: unknown) => {
+      console.error('Firestore write error', err);
+      setSyncState('error');
+      setSyncError(err instanceof Error ? err.message : String(err));
+    });
   }
+
+  function retrySync() { commit(dbState); }
 
   const value = useMemo<Store>(() => ({
     ...dbState,
     mode: hasFirebase ? 'firebase' : 'local',
     ready,
+    syncState,
+    syncError,
+    retrySync,
     getTeam: (id) => dbState.teams.find(t => t.id === id),
     getMatch: (id) => dbState.matches.find(m => m.id === id),
     getState: (id) => (id ? dbState.states[id] : undefined),
@@ -117,7 +146,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     deleteMatch: (id) => { const { [id]: _, ...rest } = dbState.states; commit({ ...dbState, matches: dbState.matches.filter(m => m.id !== id), states: rest }); },
     setTournament: (patch) => commit({ ...dbState, tournament: { ...dbState.tournament, ...patch } }),
     resetDemo: () => commit(seedDb()),
-  }), [dbState, ready]);
+  }), [dbState, ready, syncState, syncError]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

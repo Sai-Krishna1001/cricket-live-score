@@ -22,7 +22,7 @@ function upsertBowler(card: MatchState['bowlingCard'], bowler: NonNullable<Match
 export function ScorerConsole() {
   const { id } = useParams();
   const { t } = useI18n();
-  const { getMatch, getState, getTeam, setState, setMatch } = useStore();
+  const { getMatch, getState, getTeam, setState, setMatch, syncState, syncError, retrySync } = useStore();
   const match = getMatch(id);
   const state = getState(id);
   const [history, setHistory] = useState<Snapshot[]>([]);
@@ -250,7 +250,14 @@ export function ScorerConsole() {
           <div className="muted small">{oversText(state.oversCompleted, state.ballsInOver, match.oversLimit)} • vs {bowling?.name}</div>
         </div>
         <div className="row">
-          <span className="sync-ok small">● {t('synced')}</span>
+          {syncState === 'error' ? (
+            <span className="sync-bad small" title={syncError}>● {t('notSynced')}</span>
+          ) : syncState === 'saving' ? (
+            <span className="sync-warn small">● {t('syncing')}</span>
+          ) : (
+            <span className="sync-ok small">● {t('synced')}</span>
+          )}
+          {syncState === 'error' && <button className="btn small" onClick={retrySync}>{t('retry')}</button>}
           <button className="btn" onClick={undo} disabled={history.length === 0}>{t('undo')}</button>
         </div>
       </div>
@@ -267,6 +274,7 @@ export function ScorerConsole() {
           <div className="balls-row">{state.currentOverBalls.map((b, i) => <BallChip key={i} value={b} />)}</div>
         </div>
         {msg && <div className="notice success small">{msg}</div>}
+        {syncState === 'error' && <div className="notice small">{syncError}</div>}
       </div>
 
       <div className="card stack">
