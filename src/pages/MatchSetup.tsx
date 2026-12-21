@@ -3,11 +3,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore } from '../lib/store';
 import { uid } from '../lib/id';
-import type { BatterStats, BowlerStats, MatchState } from '../lib/types';
+import type { BatterStats, BowlerStats, MatchState, Player } from '../lib/types';
+import { initialisePlayer, type Pick } from '../lib/scoring';
 
 const NEW = '__new__';
-
-type Pick = { playerId: string; name: string };
 
 export function MatchSetup() {
   const { id } = useParams();
@@ -61,21 +60,22 @@ export function MatchSetup() {
     resetPlayers(tossWinner, next);
   }
 
-  function resolve(sel: string, typed: string): Pick | null {
+  function resolve(sel: string, typed: string, teamId: string): Pick | null {
     if (sel === NEW) {
       const name = typed.trim();
       return name ? { playerId: uid('p'), name } : null;
     }
-    const p = players.find(x => x.id === sel);
+    const p = players.find(x => x.id === sel && x.teamId === teamId);
     return p ? { playerId: p.id, name: p.name } : null;
   }
 
   function start(e: React.FormEvent) {
     e.preventDefault();
     if (!match) return;
-    const striker = resolve(strikerSel, strikerNew);
-    const nonStriker = resolve(nonStrikerSel, nonStrikerNew);
-    const bowler = resolve(bowlerSel, bowlerNew);
+    const addedPlayers: Player[] = [];
+    const striker = initialisePlayer(resolve(strikerSel, strikerNew, battingTeamId) ?? undefined, battingTeamId, players, addedPlayers);
+    const nonStriker = initialisePlayer(resolve(nonStrikerSel, nonStrikerNew, battingTeamId) ?? undefined, battingTeamId, players, addedPlayers);
+    const bowler = initialisePlayer(resolve(bowlerSel, bowlerNew, bowlingTeamId) ?? undefined, bowlingTeamId, players, addedPlayers);
     if (!striker || !nonStriker || !bowler) { setError(t('selectPlayer')); return; }
     if (striker.playerId === nonStriker.playerId) { setError(t('selectPlayer')); return; }
     setError('');
@@ -96,7 +96,7 @@ export function MatchSetup() {
       tossDecision: decision,
       battingTeamId,
       bowlingTeamId,
-    }, state);
+    }, state, addedPlayers);
     nav(`/score/${match.id}/console`);
   }
 

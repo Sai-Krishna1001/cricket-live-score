@@ -1,6 +1,21 @@
 export type Lang = 'en' | 'te';
 
-export type MatchStatus = 'upcoming' | 'live' | 'innings_break' | 'completed';
+export type MatchStatus = 'upcoming' | 'live' | 'innings_break' | 'completed' | 'abandoned' | 'no_result';
+
+export type BallKind = 'run' | 'wide' | 'noball' | 'bye' | 'legbye' | 'wicket';
+
+export type WicketKind =
+  | 'out'
+  | 'bowled'
+  | 'caught'
+  | 'run_out'
+  | 'lbw'
+  | 'stumped'
+  | 'hit_wicket'
+  | 'retired_hurt'
+  | 'retired_out';
+
+export type ResultKind = 'win' | 'tie' | 'no_result' | 'abandoned' | 'walkover';
 
 export interface Team {
   id: string;
@@ -64,6 +79,57 @@ export interface BowlerStats {
   wickets: number;
 }
 
+export interface MatchResult {
+  kind: ResultKind;
+  winnerTeamId?: string;
+  marginRuns?: number;
+  marginWickets?: number;
+  note?: string;
+  declaredAt?: string;
+}
+
+export interface MatchRevision {
+  oversLimit?: number;
+  target?: number;
+  note: string;
+  revisedAt: string;
+}
+
+export interface AuditEntry {
+  id: string;
+  at: string;
+  kind: 'manual_result' | 'revision' | 'correction' | 'score';
+  note: string;
+  detail?: string;
+}
+
+export interface WicketInfo {
+  isWicket: boolean;
+  kind: WicketKind;
+  outPlayerId?: string;
+  outName?: string;
+  newPlayerId?: string;
+  newName?: string;
+}
+
+export interface BallEvent {
+  id: string;
+  matchId: string;
+  innings: 1 | 2;
+  seq: number;
+  type: BallKind;
+  runsBat: number;
+  runsExtra: number;
+  totalRuns: number;
+  legalBall: boolean;
+  label: string;
+  wicket?: WicketInfo;
+  strikerId?: string;
+  nonStrikerId?: string;
+  bowlerId?: string;
+  timestamp: string;
+}
+
 export interface MatchState {
   matchId: string;
   status: MatchStatus;
@@ -85,24 +151,15 @@ export interface MatchState {
   bowlingCard: BowlerStats[];
   resultTextEn?: string;
   resultTextTe?: string;
+  result?: MatchResult;
+  revision?: MatchRevision;
+  auditLog?: AuditEntry[];
+  ballEvents?: BallEvent[];
+  overRunsConceded?: number;
+  previousBowlerId?: string;
+  needsBowler?: boolean;
   lastBallLabel?: string;
   lastUpdatedAt: string;
-}
-
-export interface BallEvent {
-  id: string;
-  matchId: string;
-  innings: 1 | 2;
-  seq: number;
-  type: 'run' | 'wide' | 'noball' | 'bye' | 'legbye' | 'wicket';
-  runsBat: number;
-  runsExtra: number;
-  totalRuns: number;
-  wicket?: { isWicket: boolean; kind: string; outPlayerId?: string; outName?: string; newPlayerId?: string; newName?: string };
-  strikerId?: string;
-  nonStrikerId?: string;
-  bowlerId?: string;
-  timestamp: string;
 }
 
 export interface PointsRow {

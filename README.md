@@ -9,8 +9,11 @@ Mobile-first web app for live cricket scores during a village Pongal tournament.
 - English + Telugu UI toggle (`EN | తెలుగు`)
 - One-ground schedule, live/upcoming/completed matches
 - Toss, 2nd-innings chase, automatic results
-- Automatic points table + NRR
+- Cricbuzz-style scoring rules: wide/no-ball extras, byes/leg byes, wicket types, run-out runs, mid-over target, all-out, no consecutive bowlers, maidens
+- Admin manual results: No Result, Abandoned, Tie, Walkover, declared winner, revised overs/target with audit log
+- Automatic points table + NRR (win 2 / tie-NR 1 / loss 0; tie-break points → NRR → wins)
 - WhatsApp share link/message
+- Scoring/NRR regression checks: `pnpm test`
 
 ## Tech
 - Vite + React + TypeScript
@@ -118,8 +121,8 @@ redeploy is required after changing `VITE_FIREBASE_*` values.
 - `design/PAGE-DESIGN.md` - page design spec
 
 ## Next hardening steps
-- Move score updates to idempotent ball-event writes (transaction/cloud function)
-- Add proper auth (Firebase Auth) for scorers/admin; replace app-level PIN checks with security rules
-- Add manual correction UI with audit log
-- Add offline queue for scorer actions
-- Add tests for scoring/NRR edge cases
+- Multi-tournament creator ownership with Firebase Auth (email login/recovery) and owner-only writes
+- Home tabs (Live / Upcoming / Completed) and match-specific share cards
+- Idempotent ball-event writes (transaction/cloud function) and offline scoring queue
+- Single active scorer/session conflict control
+- View-count analytics and optional result poster

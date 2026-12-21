@@ -1,6 +1,7 @@
 import { Link, useParams } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore } from '../lib/store';
+import { effectiveOvers } from '../lib/scoring';
 import { BallChip, StatusPill, formatTime, oversText, shareWhatsApp } from '../components/ScoreBits';
 
 export function MatchLive() {
@@ -15,9 +16,17 @@ export function MatchLive() {
   const b = getTeam(match.teamBId);
   const batting = state ? getTeam(state.battingTeamId) : undefined;
   const bowling = state ? getTeam(state.bowlingTeamId) : undefined;
+  const oversLimit = effectiveOvers(match, state ?? undefined);
+  const legalBalls = state ? state.oversCompleted * 6 + state.ballsInOver : 0;
+  const ballsLeft = Math.max(0, oversLimit * 6 - legalBalls);
+  const runRate = state && legalBalls > 0 ? state.score / (legalBalls / 6) : 0;
+  const needed = state?.target ? Math.max(0, state.target - state.score) : 0;
+  const reqRate = state?.target && ballsLeft > 0 ? needed / (ballsLeft / 6) : 0;
+  const finished = ['completed', 'abandoned', 'no_result'].includes(match.status);
+  const resultText = state ? (lang === 'te' && state.resultTextTe ? state.resultTextTe : state.resultTextEn) : undefined;
 
   const shareText = state
-    ? `🏏 ${tournament.nameEn} ${match.status === 'completed' ? 'RESULT' : 'LIVE'}: ${a?.name} vs ${b?.name} - ${batting?.name} ${state.score}/${state.wickets} (${oversText(state.oversCompleted, state.ballsInOver, match.oversLimit)}). ${window.location.origin}/m/${match.id}`
+    ? `🏏 ${tournament.nameEn} ${finished ? 'RESULT' : 'LIVE'}: ${a?.name} vs ${b?.name} - ${batting?.name} ${state.score}/${state.wickets} (${oversText(state.oversCompleted, state.ballsInOver, oversLimit)}). ${window.location.origin}/m/${match.id}`
     : `${a?.name} vs ${b?.name} - ${t('scoreWillAppear')} ${window.location.origin}/m/${match.id}`;
 
   return (
@@ -30,7 +39,7 @@ export function MatchLive() {
       <div className="card stack">
         <div className="between">
           <div>
-            <div className="tiny muted">{tournament.nameEn} • {t('ground')} • {match.oversLimit} {t('overs')}</div>
+            <div className="tiny muted">{tournament.nameEn} • {match.venue || t('ground')} • {oversLimit} {t('overs')}</div>
             <h1 className="page-title" style={{ marginTop: 4 }}>{t('match')} {match.matchNumber}: {a?.name} {t('vs')} {b?.name}</h1>
           </div>
           <StatusPill status={match.status} />
@@ -46,7 +55,7 @@ export function MatchLive() {
               </div>
               <div style={{ textAlign: 'right' }}>
                 <div className="score">{state.score}/{state.wickets}</div>
-                <div className="small muted">{oversText(state.oversCompleted, state.ballsInOver, match.oversLimit)}</div>
+                <div className="small muted">{oversText(state.oversCompleted, state.ballsInOver, oversLimit)}</div>
               </div>
             </div>
             <div className="team-row">
@@ -55,17 +64,23 @@ export function MatchLive() {
                 <div className="small muted">{t('bowling')}</div>
               </div>
               <div style={{ textAlign: 'right' }} className="muted">
-                {state.innings === 2 && state.firstInningsScore != null ? <span>{state.firstInningsScore} ({match.oversLimit} ov)</span> : <span>{t('yetToBat')}</span>}
+                {state.innings === 2 && state.firstInningsScore != null ? <span>{state.firstInningsScore} ({oversLimit} ov)</span> : <span>{t('yetToBat')}</span>}
               </div>
             </div>
 
             <div className="notice" style={{ background: '#f8fbf8', borderColor: '#dceee3', color: '#1f5138' }}>
-              {state.status === 'completed'
-                ? (lang === 'te' && state.resultTextTe ? state.resultTextTe : state.resultTextEn)
+              {finished && resultText
+                ? <strong>{resultText}</strong>
                 : state.innings === 2 && state.target
-                  ? <><strong>{t('target')} {state.target}</strong> • {t('need')} {Math.max(0, state.target - state.score)} {t('runs')}</>
-                  : <>{t('runRate')}: {(state.score / Math.max(0.1, state.oversCompleted + state.ballsInOver / 6)).toFixed(2)}</>}
+                  ? <><strong>{t('target')} {state.target}</strong> • {t('need')} {needed} {t('runs')} {t('balls')} {ballsLeft} • {t('reqRate')} {reqRate.toFixed(2)}</>
+                  : <>{t('runRate')}: {runRate.toFixed(2)}</>}
             </div>
+
+            {state.revision && (
+              <div className="tiny muted">
+                {t('revisedOvers')}: {state.revision.oversLimit ?? oversLimit} • {t('revisedTarget')}: {state.revision.target ?? state.target ?? '-'} • {state.revision.note}
+              </div>
+            )}
 
             <div>
               <div className="between" style={{ marginBottom: 8 }}>
@@ -122,7 +137,8 @@ export function MatchLive() {
 
       <div className="card small muted">
         <div><strong>{t('toss')}:</strong> {match.tossWinnerTeamId ? `${getTeam(match.tossWinnerTeamId)?.name} ${t('wonToss')} ${match.tossDecision === 'bat' ? t('bat') : t('bowl')}` : '-'}</div>
-        <div style={{ marginTop: 6 }}><strong>{t('ground')}:</strong> {match.venue} • {match.oversLimit} {t('overs')}</div>
+        <div style={{ marginTop: 6 }}><strong>{t('ground')}:</strong> {match.venue || t('ground')} • {oversLimit} {t('overs')}</div>
+        {state?.extras && <div style={{ marginTop: 6 }}><strong>{t('extras')}:</strong> {state.extras.total} (WD {state.extras.wides}, NB {state.extras.noballs}, B {state.extras.byes}, LB {state.extras.legbyes})</div>}
       </div>
     </div>
   );

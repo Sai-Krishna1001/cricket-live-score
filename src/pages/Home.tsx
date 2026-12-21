@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore } from '../lib/store';
+import { effectiveOvers } from '../lib/scoring';
 import { BallChip, StatusPill, formatTime, oversText, shareWhatsApp } from '../components/ScoreBits';
 
 export function Home() {
@@ -9,7 +10,7 @@ export function Home() {
   const live = matches.find(m => m.status === 'live');
   const liveState = live ? getState(live.id) : undefined;
   const upcoming = matches.filter(m => m.status === 'upcoming');
-  const done = matches.filter(m => m.status === 'completed');
+  const done = matches.filter(m => ['completed', 'abandoned', 'no_result'].includes(m.status));
 
   const shareText = live && liveState
     ? `🏏 ${tournament.nameEn} LIVE: ${getTeam(liveState.battingTeamId)?.name} ${liveState.score}/${liveState.wickets} (${oversText(liveState.oversCompleted, liveState.ballsInOver)}) vs ${getTeam(liveState.battingTeamId === live.teamAId ? live.teamBId : live.teamAId)?.name}. Watch: ${window.location.origin}/m/${live.id}`
@@ -34,7 +35,7 @@ export function Home() {
           <div className="muted small">{t('match')} {live.matchNumber}: {getTeam(live.teamAId)?.name} {t('vs')} {getTeam(live.teamBId)?.name}</div>
           <div>
             <div className="score-big">{getTeam(liveState.battingTeamId)?.name} {liveState.score}/{liveState.wickets}</div>
-            <div className="statline">{oversText(liveState.oversCompleted, liveState.ballsInOver, live.oversLimit)} • {t('runRate')}: {(liveState.score / Math.max(0.1, liveState.oversCompleted + liveState.ballsInOver / 6)).toFixed(2)}</div>
+            <div className="statline">{oversText(liveState.oversCompleted, liveState.ballsInOver, effectiveOvers(live, liveState))} • {t('runRate')}: {(liveState.score / Math.max(0.1, liveState.oversCompleted + liveState.ballsInOver / 6)).toFixed(2)}</div>
           </div>
           {(liveState.striker || liveState.bowler) && (
             <div className="small muted">

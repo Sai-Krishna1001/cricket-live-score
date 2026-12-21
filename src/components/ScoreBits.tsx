@@ -8,14 +8,19 @@ export function StatusPill({ status }: { status: MatchStatus }) {
     upcoming: { label: t('upcoming'), cls: 'pill-upcoming' },
     innings_break: { label: t('inningsBreak'), cls: 'pill-upcoming' },
     completed: { label: t('completed'), cls: 'pill-done' },
+    abandoned: { label: t('abandoned'), cls: 'pill-upcoming' },
+    no_result: { label: t('noResult'), cls: 'pill-upcoming' },
   };
   const s = map[status];
   return <span className={`pill ${s.cls}`}>{status === 'live' && <span className="dot red" />}{s.label}</span>;
 }
 
 export function BallChip({ value }: { value: string }) {
-  const v = value.toUpperCase();
-  const cls = v === 'W' ? 'ball wicket' : v === '4' || v === '6' ? `ball ${v === '6' ? 'six' : 'four'}` : (v === 'WD' || v === 'NB' || v === 'B' || v === 'LB') ? 'ball extra' : 'ball';
+  const v = value.toUpperCase().trim();
+  const isBoundary = v === '4' || v === '6';
+  const isWicket = v === 'W' || v === 'RO' || v === 'RH' || v === 'RET' || v === 'HW' || v === 'ST' || v === 'LBW' || /^(W|RO|RH|RET|HW|ST|LBW)\+/.test(v);
+  const isExtra = v.startsWith('WD') || v.startsWith('NB') || /^B\d/.test(v) || /^LB\d/.test(v);
+  const cls = isWicket ? 'ball wicket' : isBoundary ? `ball ${v === '6' ? 'six' : 'four'}` : isExtra ? 'ball extra' : 'ball';
   return <span className={cls}>{value}</span>;
 }
 

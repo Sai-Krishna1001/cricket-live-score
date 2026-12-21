@@ -47,7 +47,7 @@ type Store = DB & {
   getState: (id?: string) => MatchState | undefined;
   setState: (id: string, next: MatchState) => void;
   setMatch: (id: string, patch: Partial<Match>) => void;
-  updateMatchAndState: (id: string, patch: Partial<Match>, state: MatchState) => void;
+  updateMatchAndState: (id: string, patch: Partial<Match>, state: MatchState, addedPlayers?: Player[]) => void;
   upsertTeam: (team: Team) => void;
   deleteTeam: (id: string) => void;
   upsertPlayer: (player: Player) => void;
@@ -140,8 +140,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     getState: (id) => (id ? dbState.states[id] : undefined),
     setState: (id, next) => commit({ ...dbState, states: { ...dbState.states, [id]: next } }),
     setMatch: (id, patch) => commit({ ...dbState, matches: dbState.matches.map(m => m.id === id ? { ...m, ...patch } : m) }),
-    updateMatchAndState: (id, patch, state) => commit({
+    updateMatchAndState: (id, patch, state, addedPlayers = []) => commit({
       ...dbState,
+      players: addedPlayers.length
+        ? [...dbState.players.filter(p => !addedPlayers.some(a => a.id === p.id)), ...addedPlayers]
+        : dbState.players,
       matches: dbState.matches.map(m => m.id === id ? { ...m, ...patch } : m),
       states: { ...dbState.states, [id]: state },
     }),
