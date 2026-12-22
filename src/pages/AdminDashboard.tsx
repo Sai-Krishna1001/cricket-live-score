@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
-import { useStore } from '../lib/store';
+import { useStore, withTournamentPath } from '../lib/store';
 import { emptyMatchState, markManualResult, setManualRevision } from '../lib/scoring';
 import type { ResultKind } from '../lib/types';
 import { StatusPill, formatTime, shareWhatsApp } from '../components/ScoreBits';
@@ -16,8 +16,8 @@ const RESULT_KINDS: { value: ResultKind; en: string; te: string }[] = [
 
 export function AdminDashboard() {
   const { t, lang } = useI18n();
-  const { tournament, teams, players, matches, getTeam, getState, points, updateMatchAndState, setState, resetDemo } = useStore();
-  const authed = sessionStorage.getItem('admin') === '1';
+  const { tournament, teams, players, matches, getTeam, getState, points, updateMatchAndState, setState, resetDemo, slug, canWrite } = useStore();
+  const authed = sessionStorage.getItem(`admin:${slug}`) === '1';
 
   const [showPins, setShowPins] = useState(false);
   const [selectedMatchId, setSelectedMatchId] = useState(matches[0]?.id ?? '');
@@ -32,7 +32,8 @@ export function AdminDashboard() {
   const [notice, setNotice] = useState('');
   const [resetText, setResetText] = useState('');
 
-  if (!authed) return <div className="card stack"><div>{t('adminOnly')}</div><Link className="btn btn-primary" to="/admin">{t('login')}</Link></div>;
+  if (!canWrite) return <div className="card stack"><div>{t('readOnlyHint')}</div><Link className="btn btn-primary" to={withTournamentPath('/admin', slug)}>{t('login')}</Link></div>;
+  if (!authed) return <div className="card stack"><div>{t('adminOnly')}</div><Link className="btn btn-primary" to={withTournamentPath('/admin', slug)}>{t('login')}</Link></div>;
 
   const selectedMatch = matches.find(m => m.id === selectedMatchId) ?? matches[0];
   const selectedState = selectedMatch ? getState(selectedMatch.id) : undefined;
@@ -88,7 +89,7 @@ export function AdminDashboard() {
           <div className="muted">{lang === 'te' ? tournament.nameTe : tournament.nameEn}</div>
         </div>
         <div className="toolbar">
-          <Link className="btn btn-primary" to="/admin/setup">{t('editSetup')}</Link>
+          <Link className="btn btn-primary" to={withTournamentPath("/admin/setup", slug)}>{t('editSetup')}</Link>
           <button className="btn small" onClick={() => setShowPins(v => !v)}>{showPins ? t('hide') : t('reveal')} PIN</button>
         </div>
       </div>
@@ -105,13 +106,13 @@ export function AdminDashboard() {
             </div>
           ))}
         </div>
-        <div className="tiny muted">{teams.length} {t('teams')} • {players.length} {t('players')} • <Link to="/admin/setup" style={{ textDecoration: 'underline' }}>{t('editSetup')}</Link></div>
+        <div className="tiny muted">{teams.length} {t('teams')} • {players.length} {t('players')} • <Link to={withTournamentPath("/admin/setup", slug)} style={{ textDecoration: 'underline' }}>{t('editSetup')}</Link></div>
       </section>
 
       <section className="card stack">
         <div className="between">
           <h2 className="section-title" style={{ margin: 0 }}>{t('fixtures')}</h2>
-          <button className="btn whatsapp small" onClick={() => shareWhatsApp(`Follow ${tournament.nameEn} live scores: ${window.location.origin}/`)}>{t('share')}</button>
+          <button className="btn whatsapp small" onClick={() => shareWhatsApp(`Follow ${tournament.nameEn} live scores: ${window.location.origin}${withTournamentPath('/', slug)}`)}>{t('share')}</button>
         </div>
         <div className="list">
           {matches.map(m => (
@@ -126,7 +127,7 @@ export function AdminDashboard() {
               </div>
               <div className="toolbar" style={{ marginTop: 10 }}>
                 <Link className="btn small" to={`/score/${m.id}`}>{t('scorer')}</Link>
-                <Link className="btn small" to={`/m/${m.id}`}>{t('watchLive')}</Link>
+                <Link className="btn small" to={withTournamentPath(`/m/${m.id}`, slug)}>{t('watchLive')}</Link>
               </div>
             </div>
           ))}

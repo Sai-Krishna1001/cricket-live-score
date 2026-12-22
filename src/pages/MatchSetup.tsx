@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
-import { useStore } from '../lib/store';
+import { useStore, withTournamentPath } from '../lib/store';
 import { uid } from '../lib/id';
 import type { BatterStats, BowlerStats, MatchState, Player } from '../lib/types';
 import { initialisePlayer, type Pick } from '../lib/scoring';
@@ -12,8 +12,9 @@ export function MatchSetup() {
   const { id } = useParams();
   const nav = useNavigate();
   const { t } = useI18n();
-  const { getMatch, getTeam, players, updateMatchAndState } = useStore();
+  const { getMatch, getTeam, players, updateMatchAndState, slug, canWrite } = useStore();
   const match = getMatch(id);
+  const authed = id ? (sessionStorage.getItem(`scorer:${slug}:${id}`) === '1' || sessionStorage.getItem(`scorer:${id}`) === '1') : false;
   const a = getTeam(match?.teamAId);
   const b = getTeam(match?.teamBId);
 
@@ -69,6 +70,9 @@ export function MatchSetup() {
     return p ? { playerId: p.id, name: p.name } : null;
   }
 
+  if (!match) return <div className="card">Match not found.</div>;
+  if (!authed || !canWrite) return <div className="card stack"><div>{t('scorerOnly')}</div><Link className="btn btn-primary" to={withTournamentPath(`/score/${match.id}`, slug)}>{t('login')}</Link></div>;
+
   function start(e: React.FormEvent) {
     e.preventDefault();
     if (!match) return;
@@ -121,12 +125,12 @@ export function MatchSetup() {
           <h1 className="page-title">{t('setupMatch')}</h1>
           <div className="muted">{a.name} {t('vs')} {b.name} • {match.oversLimit} {t('overs')}</div>
         </div>
-        <Link to="/score" className="btn">{t('back')}</Link>
+        <Link to={withTournamentPath("/score", slug)} className="btn">{t('back')}</Link>
       </div>
 
       {batPlayers.length < 2 || bowlPlayers.length < 1 ? (
         <div className="notice error small">
-          {t('needPlayers')} <Link to="/admin/setup" style={{ textDecoration: 'underline' }}>{t('editSetup')}</Link>
+          {t('needPlayers')} <Link to={withTournamentPath("/admin/setup", slug)} style={{ textDecoration: 'underline' }}>{t('editSetup')}</Link>
         </div>
       ) : null}
 

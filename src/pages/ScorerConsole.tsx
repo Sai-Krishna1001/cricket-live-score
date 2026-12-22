@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
-import { useStore } from '../lib/store';
+import { useStore, withTournamentPath } from '../lib/store';
 import { uid } from '../lib/id';
 import type { Match, MatchState, Player, WicketKind } from '../lib/types';
 import {
@@ -14,6 +14,8 @@ import {
   type Pick as PlayerPick,
 } from '../lib/scoring';
 import { BallChip, oversText } from '../components/ScoreBits';
+import { claimScorerLock, releaseScorerLock } from '../lib/scoringLock';
+import { hasFirebase } from '../lib/firebase';
 
 type Snapshot = MatchState;
 const NEW = '__new__';
@@ -21,7 +23,7 @@ const NEW = '__new__';
 export function ScorerConsole() {
   const { id } = useParams();
   const { t, lang } = useI18n();
-  const { getMatch, getState, getTeam, players, setState, updateMatchAndState, mode, syncState, syncError, retrySync } = useStore();
+  const { getMatch, getState, getTeam, players, setState, updateMatchAndState, mode, syncState, syncError, retrySync, slug, canWrite } = useStore();
   const match = getMatch(id);
   const state = getState(id);
   const [history, setHistory] = useState<Snapshot[]>([]);
@@ -41,10 +43,22 @@ export function ScorerConsole() {
   const [wicketRuns, setWicketRuns] = useState(0);
   const [crossed, setCrossed] = useState(false);
 
-  const authed = id ? sessionStorage.getItem(`scorer:${id}`) === '1' : false;
+  const [lockOk, setLockOk] = useState(true);
+  useEffect(() => {
+    if (!id || !hasFirebase) return;
+    let active = true;
+    void claimScorerLock(slug, id).then((ok: boolean) => { if (active) setLockOk(ok); });
+    const timer = window.setInterval(() => {
+      void claimScorerLock(slug, id).then((ok: boolean) => { if (active && !ok) setLockOk(false); });
+    }, 10000);
+    return () => { active = false; window.clearInterval(timer); void releaseScorerLock(slug, id); };
+  }, [slug, id]);
+    const authed = id ? (sessionStorage.getItem(`scorer:${slug}:${id}`) === '1' || sessionStorage.getItem(`scorer:${id}`) === '1') : false;
   if (!match) return <div className="card">Match not found.</div>;
-  if (!authed) return <div className="card stack"><div>{t('scorerOnly')}</div><Link className="btn btn-primary" to={`/score/${match.id}`}>{t('login')}</Link></div>;
-  if (!state) return <div className="card stack"><div>{t('setupMatch')}</div><Link className="btn btn-primary" to={`/score/${match.id}/setup`}>{t('startMatch')}</Link></div>;
+  if (!authed) return <div className="card stack"><div>{t('scorerOnly')}</div><Link className="btn btn-primary" to={withTournamentPath(`/score/${match.id}`, slug)}>{t('login')}</Link></div>;
+  if (!lockOk) return <div className="card stack"><div className="notice error">{t('scorerConflict')}</div><button className="btn btn-primary" onClick={() => void claimScorerLock(slug, match.id).then(setLockOk)}>{t('retry')}</button><Link className="btn" to={withTournamentPath(`/m/${match.id}`, slug)}>{t('watchLive')}</Link></div>;
+  if (!canWrite) return <div className="card stack"><div>{t('readOnlyHint')}</div><Link className="btn btn-primary" to={withTournamentPath(`/score/${match.id}`, slug)}>{t('login')}</Link></div>;
+  if (!state) return <div className="card stack"><div>{t('setupMatch')}</div><Link className="btn btn-primary" to={withTournamentPath(`/score/${match.id}/setup`, slug)}>{t('startMatch')}</Link></div>;
 
   const batting = getTeam(state.battingTeamId);
   const bowling = getTeam(state.bowlingTeamId);
@@ -322,8 +336,8 @@ export function ScorerConsole() {
           <button className="btn btn-primary" onClick={openSecondSetup}>{t('startInnings')} (2nd)</button>
         )}
         <button className="btn btn-danger" onClick={endInnings}>{state.innings === 1 ? t('endInnings') : t('endMatch')}</button>
-        <Link className="btn" to={`/m/${match.id}`}>{t('watchLive')}</Link>
-        <Link className="btn" to="/">{t('home')}</Link>
+        <Link className="btn" to={withTournamentPath(`/m/${match.id}`, slug)}>{t('watchLive')}</Link>
+        <Link className="btn" to={withTournamentPath('/', slug)}>{t('home')}</Link>
       </div>
       <div className="tiny muted">{mode === 'firebase'
         ? 'Cloud sync enabled. Scores update on every phone viewing this link.'

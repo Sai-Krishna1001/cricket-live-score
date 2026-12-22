@@ -1,13 +1,73 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // MVP starter rules.
-    // Public read so villagers can view live scores without login.
-    // Write is open for quick tournament setup ONLY if you accept PIN-based app gating.
-    // For safer production, require Firebase Auth and restrict writes to scorer/admin users.
-    match /tournaments/{docId} {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function ownerOf(t) {
+      return signedIn() && (
+        ('ownerUid' in t.tournament && t.tournament.ownerUid == request.auth.uid) ||
+        ('ownerEmail' in t.tournament && t.tournament.ownerEmail == request.auth.token.email)
+      );
+    }
+
+    function isLegacyDemo(t) {
+      return (!('ownerUid' in t.tournament) || t.tournament.ownerUid == null) &&
+        (!('ownerEmail' in t.tournament) || t.tournament.ownerEmail == null);
+    }
+
+    function parentTournament(slug) {
+      return get(/databases/$(database)/documents/tournaments/$(slug)).data;
+    }
+
+    function canManage(slug) {
+      return ownerOf(parentTournament(slug)) ||
+        (slug == 'default' && isLegacyDemo(parentTournament(slug)));
+    }
+
+    // Public read so anyone can follow live scores without login.
+    match /tournaments/{slug} {
       allow read: if true;
-      allow write: if true;
+
+      // A creator may only create a tournament owned by their own Auth account.
+      // The legacy demo document can be seeded once without login.
+      allow create: if (signedIn() && request.resource.data.tournament.ownerUid == request.auth.uid) ||
+        (slug == 'default' && isLegacyDemo(request.resource.data));
+
+      // Only the owner may edit/delete a tournament. Legacy demo doc stays PIN-gated for compatibility.
+      allow update: if ownerOf(resource.data) || (slug == 'default' && isLegacyDemo(resource.data));
+      allow delete: if ownerOf(resource.data);
+
+      // Ball-by-ball state: public read, owner writes only.
+      match /states/{matchId} {
+        allow read: if true;
+        allow write: if canManage(slug);
+      }
+
+      // Single active scorer control.
+      match /locks/{matchId} {
+        allow read: if true;
+        allow write: if canManage(slug);
+      }
+
+      // Aggregate view analytics only (no personal data). Clients may increment counters once per session.
+      match /analytics/{docId} {
+        allow read: if true;
+        allow create: if docId == 'overview' &&
+          request.resource.data.keys().hasOnly(['views', 'popular', 'updatedAt']) &&
+          (!('views' in request.resource.data) || request.resource.data.views is int) &&
+          (!('popular' in request.resource.data) || request.resource.data.popular is map);
+        allow update: if docId == 'overview' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views', 'popular', 'updatedAt']) &&
+          (!('views' in request.resource.data) || request.resource.data.views is int) &&
+          (!('popular' in request.resource.data) || request.resource.data.popular is map);
+        allow delete: if false;
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

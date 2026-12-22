@@ -105,3 +105,23 @@ th { font-size: 12px; color: var(--muted); font-weight: 700; }
 .sync-ok { color: #166534; font-weight: 700; }
 .sync-warn { color: #92400e; font-weight: 700; }
 .sync-bad { color: #b91c1c; font-weight: 700; }
+
+/* Mobile-first navigation and responsive polish */
+.mobile-nav { display: flex; border-top: 1px solid var(--line); }
+.mobile-nav a { flex: 1; text-align: center; padding: 10px 6px; font-size: 13px; font-weight: 700; color: var(--muted); }
+.mobile-nav a + a { border-left: 1px solid var(--line); }
+.mobile-nav a:hover { color: var(--green); background: #fffcf6; }
+@media (min-width: 641px) { .mobile-nav { display: none; } }
+@media (max-width: 640px) {
+  .container { padding: 12px; }
+  .card { padding: 14px; }
+  .header-inner { padding: 10px 12px; }
+  .brand { font-size: 16px; }
+  .page-title { font-size: 21px; }
+  .score-btn { min-height: 56px; font-size: 21px; }
+  .btn { min-height: 46px; }
+  table { font-size: 13px; }
+  th, td { padding: 8px 6px; }
+  .two-col { grid-template-columns: 1fr; }
+}
+@media (min-width: 641px) { .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; } }

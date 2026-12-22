@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
-import { useStore } from '../lib/store';
-import { uid } from '../lib/id';
+import { useStore, withTournamentPath } from '../lib/store';
+import { slugify, uid } from '../lib/id';
 import { StatusPill, formatTime, shareWhatsApp } from '../components/ScoreBits';
 import type { Match, Player, Team, Tournament } from '../lib/types';
 
@@ -56,7 +56,8 @@ export function AdminSetup() {
   const { t, lang } = useI18n();
   const nav = useNavigate();
   const store = useStore();
-  const authed = sessionStorage.getItem('admin') === '1';
+  const { slug } = store;
+  const authed = sessionStorage.getItem(`admin:${slug}`) === '1';
   const [step, setStep] = useState<Step>(0);
   const [initialized, setInitialized] = useState(false);
   const [draft, setDraft] = useState<SetupDraft>({
@@ -94,8 +95,11 @@ export function AdminSetup() {
     setInitialized(true);
   }, [store.ready, initialized, store.tournament, store.teams, store.players, store.matches]);
 
+  if (!store.canWrite) {
+    return <div className="card stack"><div>{t('readOnlyHint')}</div><Link className="btn btn-primary" to={withTournamentPath('/admin', slug)}>{t('login')}</Link></div>;
+  }
   if (!authed) {
-    return <div className="card stack"><div>{t('adminOnly')}</div><Link className="btn btn-primary" to="/admin">{t('login')}</Link></div>;
+    return <div className="card stack"><div>{t('adminOnly')}</div><Link className="btn btn-primary" to={withTournamentPath('/admin', slug)}>{t('login')}</Link></div>;
   }
 
   const steps = [t('stepDetails'), t('stepTeams'), t('stepFixtures'), t('stepReview')];
@@ -211,17 +215,29 @@ export function AdminSetup() {
     setStep(s => Math.min(3, s + 1) as Step);
   }
 
-  function save() {
+  async function save() {
     const err = stepError(1) || stepError(2);
     if (err) { setFlash({ text: err, ok: false }); setStep(stepError(1) ? 1 : 2); return; }
-    store.applySetup({
-      tournament: { ...draft.tournament, oversPerMatch: Math.max(1, Math.floor(draft.tournament.oversPerMatch) || 10) },
-      teams: draft.teams,
-      players: draft.players,
-      matches: draft.matches.map((m, i) => ({ ...m, matchNumber: i + 1 })),
+    const liveConflict = draft.matches.some(m => {
+      if (m.status !== 'live' && m.status !== 'innings_break') return false;
+      const prev = store.matches.find(x => x.id === m.id);
+      return prev && (prev.teamAId !== m.teamAId || prev.teamBId !== m.teamBId || prev.oversLimit !== m.oversLimit);
     });
-    setSaved(true);
-    setFlash({ text: t('setupSaved'), ok: true });
+    if (liveConflict) { setFlash({ text: 'A live match cannot change teams or overs while scoring. Finish the match first.', ok: false }); return; }
+    const nextSlug = slugify(draft.tournament.slug || draft.tournament.nameEn || slug);
+    try {
+      const savedSlug = await store.applySetup({
+        tournament: { ...draft.tournament, slug: nextSlug, oversPerMatch: Math.max(1, Math.floor(draft.tournament.oversPerMatch) || 10) },
+        teams: draft.teams,
+        players: draft.players,
+        matches: draft.matches.map((m, i) => ({ ...m, matchNumber: i + 1 })),
+      });
+      setSaved(true);
+      setFlash({ text: t('setupSaved'), ok: true });
+      if (savedSlug !== slug) nav(withTournamentPath('/admin/dashboard', savedSlug));
+    } catch (e) {
+      setFlash({ text: e instanceof Error ? e.message : String(e), ok: false });
+    }
   }
 
   const teamName = (id?: string) => draft.teams.find(x => x.id === id)?.name || '—';
@@ -233,7 +249,7 @@ export function AdminSetup() {
           <h1 className="page-title">{t('setupTournament')}</h1>
           <div className="muted small">{t('setupWizardHint')}</div>
         </div>
-        <Link className="btn" to="/admin/dashboard">{t('back')}</Link>
+        <Link className="btn" to={withTournamentPath("/admin/dashboard", slug)}>{t('back')}</Link>
       </div>
 
       <div className="toolbar">
@@ -255,6 +271,8 @@ export function AdminSetup() {
             <div className="field"><label>{t('endDate')}</label><input type="date" value={draft.tournament.endDate} onChange={e => patchTournament({ endDate: e.target.value })} /></div>
             <div className="field"><label>{t('venue')}</label><input value={draft.defaultVenue} onChange={e => setDraft(d => ({ ...d, defaultVenue: e.target.value }))} /></div>
             <div className="field"><label>{t('scorerPin')}</label><input value={draft.defaultPin} onChange={e => setDraft(d => ({ ...d, defaultPin: e.target.value }))} /></div>
+            <div className="field"><label>{t('adminPinLabel')}</label><input inputMode="numeric" value={draft.tournament.adminPin || ''} onChange={e => patchTournament({ adminPin: e.target.value })} /></div>
+            <div className="field"><label>{t('slugLabel')}</label><input value={draft.tournament.slug || ''} onChange={e => patchTournament({ slug: slugify(e.target.value) })} /></div>
           </div>
           <h2 className="section-title" style={{ margin: '6px 0 0' }}>{t('pointsSettings')}</h2>
           <div className="grid3 form-grid">
@@ -404,9 +422,9 @@ export function AdminSetup() {
 
           <div className="toolbar">
             <button className="btn" onClick={() => setStep(2)}>{t('previous')}</button>
-            <button className="btn btn-primary" onClick={save}>{t('saveSetup')}</button>
-            <button className="btn whatsapp" onClick={() => shareWhatsApp(`🏏 ${lang === 'te' ? draft.tournament.nameTe : draft.tournament.nameEn} — live scores: ${window.location.origin}/`)}>{t('shareWhatsApp')}</button>
-            {saved && <button className="btn btn-gold" onClick={() => nav('/admin/dashboard')}>{t('openDashboard')}</button>}
+            <button className="btn btn-primary" onClick={() => void save()}>{t('saveSetup')}</button>
+            <button className="btn whatsapp" onClick={() => shareWhatsApp(`🏏 ${lang === 'te' ? draft.tournament.nameTe : draft.tournament.nameEn} — live scores: ${window.location.origin}${withTournamentPath('/', slug)}`)}>{t('shareWhatsApp')}</button>
+            {saved && <button className="btn btn-gold" onClick={() => nav(withTournamentPath('/admin/dashboard', slug))}>{t('openDashboard')}</button>}
           </div>
         </div>
       )}

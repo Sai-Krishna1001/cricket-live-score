@@ -32,6 +32,7 @@ export interface Player {
 
 export interface Tournament {
   id: string;
+  slug?: string;
   nameEn: string;
   nameTe: string;
   village: string;
@@ -41,6 +42,10 @@ export interface Tournament {
   pointsWin: number;
   pointsTie: number;
   pointsLoss: number;
+  adminPin?: string;
+  ownerUid?: string;
+  ownerEmail?: string;
+  createdAt?: string;
 }
 
 export interface Match {

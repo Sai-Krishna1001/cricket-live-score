@@ -1,128 +1,76 @@
-# Pongal Cricket Live
+# Cricket Live Score — Production Guide
 
-Mobile-first web app for live cricket scores during a village Pongal tournament.
+Mobile-first live cricket scoring and scoreboard platform. Anyone can create their own tournament, get a shareable link, and let scorers update ball-by-ball from their phones while thousands follow live without logging in.
+
+Live demo: **https://cricket-live-score-1980d.web.app**
 
 ## What it supports
-- Guided admin setup wizard: tournament details, teams, player dropdowns, match count, overs, schedule
-- Ball-by-ball scoring from scorer phones (PIN-gated), with player dropdowns
-- Public live score page with instant updates (no refresh)
-- English + Telugu UI toggle (`EN | తెలుగు`)
-- One-ground schedule, live/upcoming/completed matches
-- Toss, 2nd-innings chase, automatic results
-- Cricbuzz-style scoring rules: wide/no-ball extras, byes/leg byes, wicket types, run-out runs, mid-over target, all-out, no consecutive bowlers, maidens
-- Admin manual results: No Result, Abandoned, Tie, Walkover, declared winner, revised overs/target with audit log
-- Automatic points table + NRR (win 2 / tie-NR 1 / loss 0; tie-break points → NRR → wins)
-- WhatsApp share link/message
-- Scoring/NRR regression checks: `pnpm test`
+- **Create any tournament** at `/new`: name, easy-to-share slug (`/t/your-link`), owner email account, admin PIN, scorer PIN, overs, venues, points, teams/players, auto fixtures
+- **Owner login with email/password** works on any phone (recovery/portability); public viewers need no login
+- **Public home** with Live / Upcoming / Completed tabs, hero live card, points table, and view counts
+- **Cricbuzz-style match page**: chase equation (target / need / balls / RRR), current over, recent balls, batting & bowling scorecards, extras, toss, result text, last-updated timestamp
+- **Ball-by-ball scoring** with wide/no-ball, byes/leg byes, wicket types, run-out runs, consecutive-bowler block, maidens, mid-over target, undo, innings break & second-innings setup
+- **Safety/ops**: owner-only Firestore writes, single active scorer lock, throttled public writes, offline retry queue, manual result/revision + audit log, typed `RESET` confirmation
+- **English + తెలుగు** UI (missing Telugu strings fall back to English)
+- **WhatsApp sharing** of tournament and match links
+- Regression checks: `pnpm test` (11 cricket/NRR rules)
 
-## Tech
-- Vite + React + TypeScript
-- Firebase Firestore (optional, for real multi-phone live sync)
-- LocalStorage demo mode (works without Firebase, cross-tab only)
+## One-time Firebase setup (required for multi-user production)
+1. Firebase Console → **Authentication → Sign-in method → Email/Password → Enable**.
+   (Identity Platform config is not enabled yet on the current project; this one click is required before `/new` account creation works.)
+2. Firebase Console → **Firestore Database** (already created in `asia-south1`).
+3. Deploy the hardened rules: `pnpm exec firebase deploy --only firestore:rules --project cricket-live-score-1980d`
+4. Deploy the app: `pnpm build && pnpm run deploy`
 
-## Run locally
+`.env.local` holds `VITE_FIREBASE_*` values (baked into the bundle at build time — redeploy after changing them).
+
+## URL formats
+| Purpose | Legacy demo | Custom tournament |
+|---|---|---|
+| Home | `/` | `/t/<slug>` |
+| Match | `/m/<id>` | `/t/<slug>/m/<id>` |
+| Scorer login | `/score/<id>` | `/t/<slug>/score/<id>` |
+| Admin login | `/admin` | `/t/<slug>/admin` |
+| Setup wizard | `/admin/setup` | `/t/<slug>/admin/setup` |
+| Create new | `/new` | `/new` |
+
+The legacy `tournaments/default` demo document remains PIN-gated (`1234` scorer, `9999` admin) and public-read so existing shared links keep working. New tournaments created at `/new` are owned by the signed-in email account and protected by Firestore rules.
+
+## Scaling to ~10,000 concurrent viewers
+The app is designed to avoid "one Firestore read per viewer per ball":
+- Ball-by-ball state lives in `tournaments/{slug}/states/{matchId}` and is subscribed to only on match/scorer/admin pages.
+- Public home viewers read a small `tournaments/{slug}` metadata document containing a **throttled** live score summary (at most one public write per 2.5 seconds), final results, and points.
+- Writes are coalesced locally and flushed via a single batched commit; if offline or denied, writes stay queued and retry when back online.
+- Views are recorded once per browser session into an aggregate-only `tournaments/{slug}/analytics/overview` counter (no personal data).
+- Firebase Hosting static assets are served from the global CDN.
+
+**Cost note:** ~10,000 simultaneous realtime viewers is well beyond the Firebase Spark (free) plan's Firestore read quota. Use the **Blaze plan** with billing alerts for events of that size; a 2.5s score cadence with ~10K home viewers uses roughly `10,000 × (3600/2.5) ≈ 14.4M` document reads per hour. Match-page viewers subscribe to their match's state document directly.
+
+## Firestore data model & rules
+- `tournaments/{slug}` — public metadata, teams, players, matches, points, throttled `live` summary, `results` map (public read, owner write)
+- `tournaments/{slug}/states/{matchId}` — full ball-by-ball `MatchState` (public read, owner write)
+- `tournaments/{slug}/locks/{matchId}` — single active scorer lease (owner write, 30s stale timeout)
+- `tournaments/{slug}/analytics/overview` — aggregate view counters only
+
+`firestore.rules` enforces: public read; create only for your own `ownerUid`; update/delete only for the tournament owner; legacy `default` PIN demo remains writable for compatibility.
+
+## Local development
 ```bash
 pnpm install
 pnpm dev
-```
-
-## Demo access
-- Scorer PIN: `1234`
-- Admin PIN: `9999`
-
-## Set up a tournament (admin)
-1. Open `/admin`, enter admin PIN `9999`, then open **Edit tournament setup**.
-2. **Details** — name (EN/TE), village, dates, default overs, venue, scorer PIN, points.
-3. **Teams & Players** — add teams, then select a team and paste player names (one per line or comma-separated).
-4. **Matches** — choose match count, first match time and gap; fixtures are generated automatically and can be edited individually.
-5. **Review** — check everything, then **Save setup**. All viewers and scorers update instantly.
-
-You can return to `/admin/setup` anytime to edit. Existing match scores are kept for matches you leave in the schedule.
-
-Direct link: `https://cricket-live-score-1980d.web.app/admin/setup`
-
-## Enable real-time sync (Firebase)
-1. Create a Firebase project.
-2. Create a Firestore database.
-3. Copy `.env.example` to `.env.local` and fill values:
-
-```bash
-cp .env.example .env.local
-```
-
-Required env vars:
-- `VITE_FIREBASE_API_KEY`
-- `VITE_FIREBASE_AUTH_DOMAIN`
-- `VITE_FIREBASE_PROJECT_ID`
-- `VITE_FIREBASE_STORAGE_BUCKET`
-- `VITE_FIREBASE_MESSAGING_SENDER_ID`
-- `VITE_FIREBASE_APP_ID`
-
-4. Start app (`pnpm dev`). When Firebase env vars are present, the app subscribes to Firestore document:
-   - `tournaments/default`
-
-All clients reading/writing this document see updates in real time.
-
-## Firestore rules (starter)
-For a quick village tournament MVP, you can start simple, then harden.
-
-> Important: do not use open rules for long-term production.
-
-Starter (public read, authenticated write) example:
-```txt
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /tournaments/{docId} {
-      allow read: if true;
-      allow write: if request.auth != null;
-    }
-  }
-}
-```
-
-For no-auth MVP (fastest), you can temporarily allow writes but add app-level PINs and change rules after tournament:
-```txt
-allow read, write: if true;
-```
-
-## Live app
-Hosted on Firebase Hosting: **https://cricket-live-score-1980d.web.app**
-
-Share a match directly, for example: `https://cricket-live-score-1980d.web.app/m/m1`
-Scorers use: `https://cricket-live-score-1980d.web.app/score/m1`
-
-## Deploy (free)
-### Vercel
-- Import the GitHub repo in Vercel
-- Framework: Vite
-- Build: `pnpm build`
-- Output: `dist`
-- Add Firebase env vars in Vercel project settings
-
-### Firebase Hosting
-Config is committed in `firebase.json` and `.firebaserc`. Deploy with:
-
-```bash
-pnpm install
+pnpm test
 pnpm build
-pnpm deploy   # firebase deploy --only hosting --project cricket-live-score-1980d
+pnpm lint
 ```
-
-Login once with `pnpm exec firebase login`. Env vars are baked in at build time, so a
-redeploy is required after changing `VITE_FIREBASE_*` values.
+Without Firebase env vars, the app runs in LocalStorage demo mode (cross-tab sync only).
 
 ## Project structure
-- `src/pages/` - route pages (Home, MatchLive, Scorer, Admin, `AdminSetup` wizard)
-- `src/lib/store.tsx` - app state + Firestore realtime sync/local fallback
-- `src/lib/cricket.ts` - points/NRR calculations
-- `src/lib/i18n.tsx` - EN/TE strings
-- `src/data/seed.ts` - demo tournament data
-- `design/PAGE-DESIGN.md` - page design spec
-
-## Next hardening steps
-- Multi-tournament creator ownership with Firebase Auth (email login/recovery) and owner-only writes
-- Home tabs (Live / Upcoming / Completed) and match-specific share cards
-- Idempotent ball-event writes (transaction/cloud function) and offline scoring queue
-- Single active scorer/session conflict control
-- View-count analytics and optional result poster
+- `src/pages/` — Home, MatchLive, CreateTournament, Scorer*, Admin*, MatchSetup
+- `src/lib/store.tsx` — split realtime data model, throttled writes, offline queue, analytics
+- `src/lib/scoring.ts` — Cricbuzz-style ball-by-ball engine, manual results & audit
+- `src/lib/cricket.ts` — points/NRR/result text
+- `src/lib/auth.tsx` — Firebase Auth owner login
+- `src/lib/scoringLock.ts` — single active scorer lease
+- `src/lib/i18n.tsx` — EN/TE strings
+- `firestore.rules` — owner-only production rules
+- `design/PAGE-DESIGN.md`, `../figma-handoff/` — design specs and mobile artboards
