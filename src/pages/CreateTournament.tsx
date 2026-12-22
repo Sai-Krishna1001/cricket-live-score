@@ -4,10 +4,11 @@ import { useI18n } from '../lib/i18n';
 import { useStore, withTournamentPath } from '../lib/store';
 import { useAuth } from '../lib/auth';
 import { slugify } from '../lib/id';
+import { Icon } from '../components/Icon';
 
 export function CreateTournament() {
   const { t } = useI18n();
-  const { createTournament, mode } = useStore();
+  const { createTournament } = useStore();
   const { user, enabled, signUp, signIn, signOutUser } = useAuth();
   const nav = useNavigate();
   const [name, setName] = useState('');
@@ -38,22 +39,23 @@ export function CreateTournament() {
   }
 
   return (
-    <div className="stack" style={{ maxWidth: 520, margin: '0 auto' }}>
+    <div className="stack" style={{ maxWidth: 480, margin: '0 auto' }}>
       <div>
+        <div className="eyebrow">{t('createTournament')}</div>
         <h1 className="page-title">{t('createTournament')}</h1>
-        <p className="muted">{t('createTournamentHint')}</p>
+        <p className="small muted" style={{ margin: '6px 0 0' }}>{t('createTournamentHint')}</p>
       </div>
       <form className="card stack" onSubmit={submit}>
         {enabled && (user ? (
           <div className="notice success small between">
-            <span>{t('signedInAs')}: <strong>{user.email}</strong></span>
+            <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{t('signedInAs')}: <strong>{user.email}</strong></span>
             <button type="button" className="btn small" onClick={() => void signOutUser()}>{t('signOut')}</button>
           </div>
         ) : (
           <div className="stack" style={{ gap: 10 }}>
-            <div className="row" style={{ flexWrap: 'wrap' }}>
-              <button type="button" className={`btn small ${isSignUp ? 'btn-primary' : ''}`} onClick={() => setIsSignUp(true)}>{t('createAccount')}</button>
-              <button type="button" className={`btn small ${!isSignUp ? 'btn-primary' : ''}`} onClick={() => setIsSignUp(false)}>{t('signIn')}</button>
+            <div className="segmented" style={{ gridTemplateColumns: '1fr 1fr' }}>
+              <button type="button" className={isSignUp ? 'active' : ''} onClick={() => setIsSignUp(true)}>{t('createAccount')}</button>
+              <button type="button" className={!isSignUp ? 'active' : ''} onClick={() => setIsSignUp(false)}>{t('signIn')}</button>
             </div>
             <div className="field">
               <label>{t('email')}</label>
@@ -66,6 +68,7 @@ export function CreateTournament() {
             <div className="tiny muted">{t('ownerAccountHint')}</div>
           </div>
         ))}
+        <div className="divider" style={{ margin: '2px 0' }} />
         <div className="field">
           <label>{t('newTournamentName')}</label>
           <input value={name} onChange={e => { setName(e.target.value); if (!slug) setSlug(slugify(e.target.value)); }} placeholder="Pongal Cup 2026" maxLength={80} />
@@ -73,11 +76,11 @@ export function CreateTournament() {
         <div className="field">
           <label>{t('slugLabel')}</label>
           <input value={slug} onChange={e => setSlug(slugify(e.target.value))} placeholder="pongal-cup-2026" maxLength={48} />
-          <small className="muted">{t('slugHint')} → <strong>{window.location.origin}/t/{slug || 'your-link'}</strong></small>
+          <small className="muted" style={{ wordBreak: 'break-all' }}>{t('slugHint')} → <strong>/t/{slug || 'your-link'}</strong></small>
         </div>
         {err && <div className="notice error">{err}</div>}
-        <button className="btn btn-primary btn-block" type="submit" disabled={busy}>{busy ? '...' : t('createNow')}</button>
-        <div className="tiny muted"><Link to="/" style={{ textDecoration: 'underline' }}>← {t('home')}</Link> {mode === 'local' && '• Local demo mode'}</div>
+        <button className="btn btn-primary btn-block" type="submit" disabled={busy}><Icon name="plus" size={17} /> {busy ? '...' : t('createNow')}</button>
+        <Link to="/" className="tiny muted" style={{ textAlign: 'center' }}>← {t('home')}</Link>
       </form>
     </div>
   );

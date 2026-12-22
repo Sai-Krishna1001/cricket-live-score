@@ -10,7 +10,8 @@ Live demo: **https://cricket-live-score-1980d.web.app**
 - **Public home** with Live / Upcoming / Completed tabs, hero live card, points table, and view counts
 - **Cricbuzz-style match page**: chase equation (target / need / balls / RRR), current over, recent balls, batting & bowling scorecards, extras, toss, result text, last-updated timestamp
 - **Ball-by-ball scoring** with wide/no-ball, byes/leg byes, wicket types, run-out runs, consecutive-bowler block, maidens, mid-over target, undo, innings break & second-innings setup
-- **Safety/ops**: owner-only Firestore writes, single active scorer lock, throttled public writes, offline retry queue, manual result/revision + audit log, typed `RESET` confirmation
+- **Safety/ops**: owner-only Firestore writes, single active scorer lock, masked PINs with 5-attempt/10-minute lockout, throttled public writes, offline retry queue, manual result/revision + audit log, typed `RESET` confirmation
+- **Mobile-first UI** (360–430px base): stadium-dark live hero, thumb-zone fixed scorer pad (`0–6` + Undo), collapsible extras/wicket panels, large touch targets, safe-area padding, skeleton loading, compact header menu (no scorer/admin tabs shown to public viewers)
 - **English + తెలుగు** UI (missing Telugu strings fall back to English)
 - **WhatsApp sharing** of tournament and match links
 - Regression checks: `pnpm test` (11 cricket/NRR rules)
@@ -71,6 +72,7 @@ Without Firebase env vars, the app runs in LocalStorage demo mode (cross-tab syn
 - `src/lib/cricket.ts` — points/NRR/result text
 - `src/lib/auth.tsx` — Firebase Auth owner login
 - `src/lib/scoringLock.ts` — single active scorer lease
+- `src/lib/rateLimit.ts` — PIN attempt lockout
 - `src/lib/i18n.tsx` — EN/TE strings
 - `firestore.rules` — owner-only production rules
 - `design/PAGE-DESIGN.md`, `../figma-handoff/` — design specs and mobile artboards

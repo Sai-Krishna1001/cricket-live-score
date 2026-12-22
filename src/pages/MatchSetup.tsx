@@ -70,7 +70,6 @@ export function MatchSetup() {
     return p ? { playerId: p.id, name: p.name } : null;
   }
 
-  if (!match) return <div className="card">Match not found.</div>;
   if (!authed || !canWrite) return <div className="card stack"><div>{t('scorerOnly')}</div><Link className="btn btn-primary" to={withTournamentPath(`/score/${match.id}`, slug)}>{t('login')}</Link></div>;
 
   function start(e: React.FormEvent) {
@@ -101,7 +100,7 @@ export function MatchSetup() {
       battingTeamId,
       bowlingTeamId,
     }, state, addedPlayers);
-    nav(`/score/${match.id}/console`);
+    nav(withTournamentPath(`/score/${match.id}/console`, slug));
   }
 
   function playerField(label: string, value: string, setValue: (v: string) => void, typed: string, setTyped: (v: string) => void, roster: typeof players) {
@@ -120,21 +119,23 @@ export function MatchSetup() {
 
   return (
     <div className="stack" style={{ maxWidth: 560, margin: '0 auto' }}>
-      <div className="between">
+      <div className="between" style={{ alignItems: 'flex-start' }}>
         <div>
+          <div className="eyebrow">{t('match')} {match.matchNumber} · {match.oversLimit} {t('overs')}</div>
           <h1 className="page-title">{t('setupMatch')}</h1>
-          <div className="muted">{a.name} {t('vs')} {b.name} • {match.oversLimit} {t('overs')}</div>
+          <div className="small muted">{a.name} {t('vs')} {b.name}</div>
         </div>
-        <Link to={withTournamentPath("/score", slug)} className="btn">{t('back')}</Link>
+        <Link to={withTournamentPath('/score', slug)} className="btn small">{t('back')}</Link>
       </div>
 
       {batPlayers.length < 2 || bowlPlayers.length < 1 ? (
         <div className="notice error small">
-          {t('needPlayers')} <Link to={withTournamentPath("/admin/setup", slug)} style={{ textDecoration: 'underline' }}>{t('editSetup')}</Link>
+          {t('needPlayers')} <Link to={withTournamentPath('/admin/setup', slug)} style={{ textDecoration: 'underline' }}>{t('editSetup')}</Link>
         </div>
       ) : null}
 
       <form className="card stack" onSubmit={start}>
+        <div className="eyebrow">{t('toss')}</div>
         <div className="grid2 form-grid">
           <div className="field">
             <label>{t('toss')}</label>
@@ -151,10 +152,10 @@ export function MatchSetup() {
             </select>
           </div>
         </div>
-        <div className="notice small">{t('batting')}: <strong>{getTeam(battingTeamId)?.name}</strong> • {t('bowling')}: <strong>{getTeam(bowlingTeamId)?.name}</strong></div>
+        <div className="notice small">{t('batting')}: <strong>{getTeam(battingTeamId)?.name}</strong> · {t('bowling')}: <strong>{getTeam(bowlingTeamId)?.name}</strong></div>
 
-        <div className="divider" />
-        <div className="notice small">{t('selectPlayers')}</div>
+        <div className="divider" style={{ margin: '4px 0' }} />
+        <div className="eyebrow">{t('selectPlayers')}</div>
         {playerField(t('striker'), strikerSel, setStrikerSel, strikerNew, setStrikerNew, batPlayers)}
         {playerField(t('nonStriker'), nonStrikerSel, setNonStrikerSel, nonStrikerNew, setNonStrikerNew, batPlayers)}
         {playerField(t('openingBowler'), bowlerSel, setBowlerSel, bowlerNew, setBowlerNew, bowlPlayers)}

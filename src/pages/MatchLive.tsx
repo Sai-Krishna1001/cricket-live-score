@@ -4,6 +4,7 @@ import { useI18n } from '../lib/i18n';
 import { useStore, withTournamentPath } from '../lib/store';
 import { effectiveOvers } from '../lib/scoring';
 import { BallChip, StatusPill, formatTime, oversText, shareWhatsApp } from '../components/ScoreBits';
+import { Icon } from '../components/Icon';
 
 export function MatchLive() {
   const { id } = useParams();
@@ -13,7 +14,7 @@ export function MatchLive() {
   const match = getMatch(id);
   const state = getState(id);
 
-  if (!match) return <div className="card">Match not found. <Link to={withTournamentPath('/', slug)}>{t('home')}</Link></div>;
+  if (!match) return <div className="card empty">Match not found. <Link to={withTournamentPath('/', slug)} style={{ textDecoration: 'underline' }}>{t('home')}</Link></div>;
   const a = getTeam(match.teamAId);
   const b = getTeam(match.teamBId);
   const batting = state ? getTeam(state.battingTeamId) : undefined;
@@ -32,123 +33,92 @@ export function MatchLive() {
     : `${a?.name} vs ${b?.name} - ${t('scoreWillAppear')} ${window.location.origin}${withTournamentPath(`/m/${match.id}`, slug)}`;
 
   return (
-    <div className="stack" style={{ gap: 16 }}>
+    <div className="stack" style={{ gap: 14 }}>
       <div className="between">
-        <Link to={withTournamentPath("/", slug)} className="btn">← {t('home')}</Link>
-        <button className="btn whatsapp" onClick={() => shareWhatsApp(shareText)}>{t('shareWhatsApp')}</button>
+        <Link to={withTournamentPath('/', slug)} className="btn small"><Icon name="back" size={16} /> {t('home')}</Link>
+        <button className="btn whatsapp small" onClick={() => shareWhatsApp(shareText)}><Icon name="share" size={16} /> {t('share')}</button>
       </div>
 
-      <div className="card stack">
+      <section className="card hero stack" style={{ gap: 10 }}>
         <div className="between">
-          <div>
-            <div className="tiny muted">{tournament.nameEn} • {match.venue || t('ground')} • {oversLimit} {t('overs')}{analytics?.popular?.[match.id] ? ` • ${analytics.popular[match.id].toLocaleString()} ${t('viewCount')}` : ''}</div>
-            <h1 className="page-title" style={{ marginTop: 4 }}>{t('match')} {match.matchNumber}: {a?.name} {t('vs')} {b?.name}</h1>
+          <div className="row">
+            <StatusPill status={match.status} />
+            <span className="tiny">{t('match')} {match.matchNumber} · {oversLimit} {t('overs')}</span>
           </div>
-          <StatusPill status={match.status} />
+          {analytics?.popular?.[match.id] ? <span className="tiny">{analytics.popular[match.id].toLocaleString()} {t('viewCount')}</span> : null}
         </div>
+        <div className="tiny">{tournament.nameEn} · {match.venue || t('ground')}</div>
+        <h1 className="page-title" style={{ fontSize: 18 }}>{a?.name} {t('vs')} {b?.name}</h1>
 
         {state ? (
           <>
-            <div className="divider" />
             <div className="team-row active">
               <div>
                 <div className="name">{batting?.name || 'Batting'}</div>
-                <div className="small muted">{t('batting')}</div>
+                <div className="tiny">{t('batting')}</div>
               </div>
               <div style={{ textAlign: 'right' }}>
                 <div className="score">{state.score}/{state.wickets}</div>
-                <div className="small muted">{oversText(state.oversCompleted, state.ballsInOver, oversLimit)}</div>
+                <div className="tiny">{oversText(state.oversCompleted, state.ballsInOver, oversLimit)}</div>
               </div>
             </div>
             <div className="team-row">
               <div>
-                <div className="name">{bowling?.name || (match.battingTeamId === match.teamAId ? b?.name : a?.name)}</div>
-                <div className="small muted">{t('bowling')}</div>
+                <div className="name">{bowling?.name || b?.name}</div>
+                <div className="tiny">{t('bowling')}</div>
               </div>
-              <div style={{ textAlign: 'right' }} className="muted">
+              <div style={{ textAlign: 'right' }} className="small">
                 {state.innings === 2 && state.firstInningsScore != null ? <span>{state.firstInningsScore} ({oversLimit} ov)</span> : <span>{t('yetToBat')}</span>}
               </div>
             </div>
 
-            <div className="notice" style={{ background: '#f8fbf8', borderColor: '#dceee3', color: '#1f5138' }}>
+            <div className="notice">
               {finished && resultText
                 ? <strong>{resultText}</strong>
                 : state.innings === 2 && state.target
-                  ? <><strong>{t('target')} {state.target}</strong> • {t('need')} {needed} {t('runs')} {t('balls')} {ballsLeft} • {t('reqRate')} {reqRate.toFixed(2)}</>
+                  ? <><strong>{t('target')} {state.target}</strong> · {t('need')} {needed} {t('runs')}, {ballsLeft} {t('balls')} · {t('reqRate')} {reqRate.toFixed(2)}</>
                   : <>{t('runRate')}: {runRate.toFixed(2)}</>}
             </div>
 
-            {state.revision && (
-              <div className="tiny muted">
-                {t('revisedOvers')}: {state.revision.oversLimit ?? oversLimit} • {t('revisedTarget')}: {state.revision.target ?? state.target ?? '-'} • {state.revision.note}
-              </div>
-            )}
+            <div className="stat-strip" style={{ margin: '2px 0' }}>
+              <div className="stat"><div className="stat-val">{runRate.toFixed(2)}</div><div className="stat-label">{t('runRate')}</div></div>
+              <div className="stat"><div className="stat-val">{state.target ?? '—'}</div><div className="stat-label">{t('target')}</div></div>
+              <div className="stat"><div className="stat-val">{ballsLeft}</div><div className="stat-label">{t('balls')}</div></div>
+            </div>
 
             <div>
-              <div className="between" style={{ marginBottom: 8 }}>
-                <div className="small" style={{ fontWeight: 700 }}>{t('thisOver')}</div>
-                {state.lastBallLabel && <div className="tiny muted">{t('lastBall')}: {state.lastBallLabel}</div>}
+              <div className="between tiny" style={{ marginBottom: 6 }}>
+                <span>{t('thisOver')}</span>
+                {state.lastBallLabel && <span>{t('lastBall')}: {state.lastBallLabel}</span>}
               </div>
               <div className="balls-row">
-                {state.currentOverBalls.length ? state.currentOverBalls.map((ball, i) => <BallChip key={i} value={ball} />) : <span className="muted small">-</span>}
+                {state.currentOverBalls.length ? state.currentOverBalls.map((ball, i) => <BallChip key={i} value={ball} />) : <span className="tiny">—</span>}
               </div>
             </div>
 
             {(state.striker || state.nonStriker || state.bowler) && (
-              <>
-                <div className="divider" />
-                <div className="two-col">
-                  <div>
-                    <div className="small" style={{ fontWeight: 800, marginBottom: 6 }}>{t('batting')}</div>
-                    {state.striker && (
-                      <div className="player-row">
-                        <div><div className="player-name">{state.striker.name} *</div><div className="player-meta">{t('striker')}</div></div>
-                        <div className="mono" style={{ fontWeight: 800 }}>{state.striker.runs} <span className="muted" style={{ fontWeight: 500 }}>({state.striker.balls})</span></div>
-                      </div>
-                    )}
-                    {state.nonStriker && (
-                      <div className="player-row">
-                        <div><div className="player-name">{state.nonStriker.name}</div><div className="player-meta">{t('nonStriker')}</div></div>
-                        <div className="mono" style={{ fontWeight: 800 }}>{state.nonStriker.runs} <span className="muted" style={{ fontWeight: 500 }}>({state.nonStriker.balls})</span></div>
-                      </div>
-                    )}
-                  </div>
-                  <div>
-                    <div className="small" style={{ fontWeight: 800, marginBottom: 6 }}>{t('bowling')}</div>
-                    {state.bowler ? (
-                      <div className="player-row">
-                        <div><div className="player-name">{state.bowler.name}</div><div className="player-meta">{t('bowler')}</div></div>
-                        <div className="mono small">{state.bowler.overs}.{state.bowler.balls} ov • {state.bowler.runs}-{state.bowler.wickets}</div>
-                      </div>
-                    ) : <div className="muted small">-</div>}
-                  </div>
-                </div>
-              </>
+              <div className="tiny">
+                {state.striker && <span>{state.striker.name}* {state.striker.runs}({state.striker.balls})</span>}
+                {state.nonStriker && <span> · {state.nonStriker.name} {state.nonStriker.runs}({state.nonStriker.balls})</span>}
+                {state.bowler && <span> · {state.bowler.name} {state.bowler.wickets}-{state.bowler.runs}</span>}
+              </div>
             )}
 
-            <div className="divider" />
-            <div className="between small muted">
+            <div className="between tiny">
               <span>{t('updated')} {new Date(state.lastUpdatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}</span>
               <span className="row"><span className="dot" /> {t('synced')}</span>
             </div>
           </>
         ) : (
-          <div className="notice">{t('scoreWillAppear')} ({formatTime(match.scheduledAt)})</div>
+          <div className="notice">{t('scoreWillAppear')} · {formatTime(match.scheduledAt)}</div>
         )}
-      </div>
+      </section>
 
-      <div className="card small muted">
-        <div><strong>{t('toss')}:</strong> {match.tossWinnerTeamId ? `${getTeam(match.tossWinnerTeamId)?.name} ${t('wonToss')} ${match.tossDecision === 'bat' ? t('bat') : t('bowl')}` : '-'}</div>
-        <div style={{ marginTop: 6 }}><strong>{t('ground')}:</strong> {match.venue || t('ground')} • {oversLimit} {t('overs')}</div>
-        {state?.extras && <div style={{ marginTop: 6 }}><strong>{t('extras')}:</strong> {state.extras.total} (WD {state.extras.wides}, NB {state.extras.noballs}, B {state.extras.byes}, LB {state.extras.legbyes})</div>}
-      </div>
-
-      {state && ((state.battingCard?.length ?? 0) > 0 || (state.bowlingCard?.length ?? 0) > 0) && (
-        <div className="stack">
-          <h2 className="section-title" style={{ margin: 0 }}>{t('scorecard')}</h2>
-          <div className="two-col">
-            <section className="card" style={{ overflowX: 'auto' }}>
-              <div className="small" style={{ fontWeight: 800, marginBottom: 8 }}>{batting?.name} {t('batting')}</div>
+      {state && (
+        <div className="two-col">
+          <section className="card stack" style={{ gap: 8 }}>
+            <h2 className="section-title">{batting?.name} · {t('batting')}</h2>
+            <div className="table-wrap">
               <table>
                 <thead><tr><th>{t('batsman')}</th><th className="num">R</th><th className="num">B</th><th className="num">4s</th><th className="num">6s</th></tr></thead>
                 <tbody>
@@ -166,14 +136,16 @@ export function MatchLive() {
                   )}
                 </tbody>
               </table>
-              <div className="tiny muted" style={{ marginTop: 8 }}>
-                {t('extras')}: {state.extras.total} (WD {state.extras.wides}, NB {state.extras.noballs}, B {state.extras.byes}, LB {state.extras.legbyes})
-              </div>
-              <div className="small" style={{ fontWeight: 800, marginTop: 8 }}>{t('total')}: {state.score}/{state.wickets} ({oversText(state.oversCompleted, state.ballsInOver, oversLimit)})</div>
-            </section>
+            </div>
+            <div className="tiny muted">
+              {t('extras')}: {state.extras.total} (WD {state.extras.wides}, NB {state.extras.noballs}, B {state.extras.byes}, LB {state.extras.legbyes})
+            </div>
+            <div className="small" style={{ fontWeight: 850 }}>{t('total')}: {state.score}/{state.wickets} ({oversText(state.oversCompleted, state.ballsInOver, oversLimit)})</div>
+          </section>
 
-            <section className="card" style={{ overflowX: 'auto' }}>
-              <div className="small" style={{ fontWeight: 800, marginBottom: 8 }}>{bowling?.name} {t('bowling')}</div>
+          <section className="card stack" style={{ gap: 8 }}>
+            <h2 className="section-title">{bowling?.name} · {t('bowling')}</h2>
+            <div className="table-wrap">
               <table>
                 <thead><tr><th>{t('bowler')}</th><th className="num">O</th><th className="num">M</th><th className="num">R</th><th className="num">W</th></tr></thead>
                 <tbody>
@@ -188,17 +160,22 @@ export function MatchLive() {
                   )}
                 </tbody>
               </table>
-              {state.ballEvents && state.ballEvents.length > 0 && (
-                <>
-                  <div className="divider" />
-                  <div className="small" style={{ fontWeight: 800, marginBottom: 8 }}>{t('recentBalls')}</div>
-                  <div className="balls-row">
-                    {state.ballEvents.slice(-12).map(b => <BallChip key={b.id} value={b.label} />)}
-                  </div>
-                </>
-              )}
-            </section>
-          </div>
+            </div>
+            {state.ballEvents && state.ballEvents.length > 0 && (
+              <>
+                <div className="divider" style={{ margin: '4px 0' }} />
+                <div className="small" style={{ fontWeight: 800 }}>{t('recentBalls')}</div>
+                <div className="balls-row">{state.ballEvents.slice(-12).map(b => <BallChip key={b.id} value={b.label} />)}</div>
+              </>
+            )}
+          </section>
+        </div>
+      )}
+
+      {(match.tossWinnerTeamId || state?.revision) && (
+        <div className="card tiny muted stack" style={{ gap: 6 }}>
+          {match.tossWinnerTeamId && <div><strong>{t('toss')}:</strong> {getTeam(match.tossWinnerTeamId)?.name} {t('wonToss')} {match.tossDecision === 'bat' ? t('bat') : t('bowl')}</div>}
+          {state?.revision && <div><strong>{t('applyRevision')}:</strong> {state.revision.oversLimit ?? '—'} {t('overs')} · {t('revisedTarget')} {state.revision.target ?? '—'} · {state.revision.note}</div>}
         </div>
       )}
     </div>

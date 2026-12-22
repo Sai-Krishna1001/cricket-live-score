@@ -3,7 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore, withTournamentPath } from '../lib/store';
 import { slugify, uid } from '../lib/id';
-import { StatusPill, formatTime, shareWhatsApp } from '../components/ScoreBits';
+import { StatusPill, formatTime } from '../components/ScoreBits';
+import { Icon } from '../components/Icon';
 import type { Match, Player, Team, Tournament } from '../lib/types';
 
 type Step = 0 | 1 | 2 | 3;
@@ -17,7 +18,7 @@ type SetupDraft = {
   defaultVenue: string;
 };
 
-const COLORS = ['#1F7A4A', '#F4A300', '#2E6FB3', '#D83A3A', '#7C3AED', '#0F766E'];
+const COLORS = ['#047857', '#F59E0B', '#2563EB', '#DC2626', '#7C3AED', '#0F766E'];
 
 function toLocalInput(iso: string) {
   if (!iso) return '';
@@ -78,7 +79,6 @@ export function AdminSetup() {
   const [flash, setFlash] = useState<{ text: string; ok: boolean } | null>(null);
   const [saved, setSaved] = useState(false);
 
-  // Wait for Firebase data before seeding the editable draft.
   useEffect(() => {
     if (!store.ready || initialized) return;
     setDraft({
@@ -234,7 +234,7 @@ export function AdminSetup() {
       });
       setSaved(true);
       setFlash({ text: t('setupSaved'), ok: true });
-      if (savedSlug !== slug) nav(withTournamentPath('/admin/dashboard', savedSlug));
+      nav(withTournamentPath('/admin/dashboard', savedSlug));
     } catch (e) {
       setFlash({ text: e instanceof Error ? e.message : String(e), ok: false });
     }
@@ -244,18 +244,23 @@ export function AdminSetup() {
 
   return (
     <div className="stack" style={{ gap: 14 }}>
-      <div className="between">
+      <div className="between" style={{ alignItems: 'flex-start' }}>
         <div>
+          <div className="eyebrow">{lang === 'te' ? draft.tournament.nameTe : draft.tournament.nameEn}</div>
           <h1 className="page-title">{t('setupTournament')}</h1>
-          <div className="muted small">{t('setupWizardHint')}</div>
         </div>
-        <Link className="btn" to={withTournamentPath("/admin/dashboard", slug)}>{t('back')}</Link>
+        <Link className="btn small" to={withTournamentPath('/admin/dashboard', slug)}><Icon name="back" size={16} /> {t('back')}</Link>
       </div>
 
-      <div className="toolbar">
-        {steps.map((label, i) => (
-          <button key={label} className={`btn small ${i === step ? 'btn-primary' : ''}`} onClick={() => { setFlash(null); setStep(i as Step); }}>{label}</button>
-        ))}
+      <div className="stack" style={{ gap: 6 }}>
+        <div className="segmented" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
+          {steps.map((label, i) => (
+            <button key={label} className={i === step ? 'active' : ''} onClick={() => { setFlash(null); setStep(i as Step); }}>
+              <span>{i + 1}</span><span className="hide-step-label">{label.replace(/^\d+\.\s*/, '')}</span>
+            </button>
+          ))}
+        </div>
+        <div className="tiny muted" style={{ textAlign: 'center' }}>{steps[step]}</div>
       </div>
 
       {flash && <div className={`notice ${flash.ok ? 'success' : 'error'}`}>{flash.text}</div>}
@@ -267,14 +272,13 @@ export function AdminSetup() {
             <div className="field"><label>{t('tournamentNameTe')}</label><input value={draft.tournament.nameTe} onChange={e => patchTournament({ nameTe: e.target.value })} /></div>
             <div className="field"><label>{t('village')}</label><input value={draft.tournament.village} onChange={e => patchTournament({ village: e.target.value })} /></div>
             <div className="field"><label>{t('defaultOvers')}</label><input type="number" min={1} max={50} value={draft.tournament.oversPerMatch} onChange={e => patchTournament({ oversPerMatch: Number(e.target.value) })} /></div>
-            <div className="field"><label>{t('startDate')}</label><input type="date" value={draft.tournament.startDate} onChange={e => patchTournament({ startDate: e.target.value })} /></div>
-            <div className="field"><label>{t('endDate')}</label><input type="date" value={draft.tournament.endDate} onChange={e => patchTournament({ endDate: e.target.value })} /></div>
             <div className="field"><label>{t('venue')}</label><input value={draft.defaultVenue} onChange={e => setDraft(d => ({ ...d, defaultVenue: e.target.value }))} /></div>
-            <div className="field"><label>{t('scorerPin')}</label><input value={draft.defaultPin} onChange={e => setDraft(d => ({ ...d, defaultPin: e.target.value }))} /></div>
+            <div className="field"><label>{t('scorerPin')}</label><input inputMode="numeric" value={draft.defaultPin} onChange={e => setDraft(d => ({ ...d, defaultPin: e.target.value }))} /></div>
             <div className="field"><label>{t('adminPinLabel')}</label><input inputMode="numeric" value={draft.tournament.adminPin || ''} onChange={e => patchTournament({ adminPin: e.target.value })} /></div>
             <div className="field"><label>{t('slugLabel')}</label><input value={draft.tournament.slug || ''} onChange={e => patchTournament({ slug: slugify(e.target.value) })} /></div>
           </div>
-          <h2 className="section-title" style={{ margin: '6px 0 0' }}>{t('pointsSettings')}</h2>
+          <div className="divider" style={{ margin: '4px 0' }} />
+          <div className="eyebrow">{t('pointsSettings')}</div>
           <div className="grid3 form-grid">
             <div className="field"><label>{t('pointsWin')}</label><input type="number" value={draft.tournament.pointsWin} onChange={e => patchTournament({ pointsWin: Number(e.target.value) })} /></div>
             <div className="field"><label>{t('pointsTie')}</label><input type="number" value={draft.tournament.pointsTie} onChange={e => patchTournament({ pointsTie: Number(e.target.value) })} /></div>
@@ -287,13 +291,13 @@ export function AdminSetup() {
       {step === 1 && (
         <div className="stack">
           <div className="card stack">
-            <h2 className="section-title" style={{ margin: 0 }}>{t('teams')}</h2>
+            <h2 className="section-title">{t('teams')}</h2>
             <div className="grid2 form-grid">
               <div className="field"><label>{t('teamName')}</label><input value={newTeamName} onChange={e => setNewTeamName(e.target.value)} placeholder={lang === 'te' ? 'జట్టు పేరు' : 'Lakshmi Warriors'} /></div>
               <div className="field"><label>{t('shortName')}</label><input value={newTeamShort} onChange={e => setNewTeamShort(e.target.value)} placeholder="LW" /></div>
             </div>
-            <button className="btn btn-gold" onClick={addTeam}>{t('addTeam')}</button>
-            <div className="divider" />
+            <button className="btn btn-gold" onClick={addTeam}><Icon name="plus" size={16} /> {t('addTeam')}</button>
+            <div className="divider" style={{ margin: '4px 0' }} />
             <div className="field">
               <label>{t('chooseTeam')}</label>
               <select value={bulkTeamId} onChange={e => setBulkTeamId(e.target.value)}>
@@ -303,7 +307,7 @@ export function AdminSetup() {
             </div>
             <div className="field">
               <label>{t('addPlayers')}</label>
-              <textarea rows={4} value={bulkNames} onChange={e => setBulkNames(e.target.value)} placeholder={'Ravi\nKumar\nSiva'} />
+              <textarea rows={3} value={bulkNames} onChange={e => setBulkNames(e.target.value)} placeholder={'Ravi\nKumar\nSiva'} />
             </div>
             <div className="tiny muted">{t('playersHint')}</div>
             <button className="btn btn-primary" onClick={addPlayers}>{t('addPlayers')}</button>
@@ -315,7 +319,7 @@ export function AdminSetup() {
               return (
                 <div key={team.id} className="card stack" style={{ gap: 8 }}>
                   <div className="between">
-                    <div className="row"><span className="pill pill-done">{team.shortName}</span><strong>{team.name}</strong><span className="tiny muted">{roster.length} {t('players')}</span></div>
+                    <div className="row"><span className="pill pill-done">{team.shortName}</span><strong>{team.name}</strong><span className="tiny muted">{roster.length}</span></div>
                     <button className="btn small btn-danger" onClick={() => removeTeam(team.id)}>{t('remove')}</button>
                   </div>
                   <div className="toolbar">
@@ -337,7 +341,7 @@ export function AdminSetup() {
       {step === 2 && (
         <div className="stack">
           <div className="card stack">
-            <h2 className="section-title" style={{ margin: 0 }}>{t('fixtures')}</h2>
+            <h2 className="section-title">{t('fixtures')}</h2>
             <div className="grid3 form-grid">
               <div className="field"><label>{t('numberOfMatches')}</label><input type="number" min={1} max={100} value={matchCount} onChange={e => setMatchCount(Number(e.target.value))} /></div>
               <div className="field"><label>{t('firstMatchTime')}</label><input type="datetime-local" value={firstTime} onChange={e => setFirstTime(e.target.value)} /></div>
@@ -353,7 +357,7 @@ export function AdminSetup() {
           <div className="list">
             {draft.matches.map((m, i) => (
               <div key={m.id} className="card stack" style={{ gap: 8 }}>
-                <div className="between"><strong>{t('match')} {i + 1}</strong><StatusPill status={m.status} /></div>
+                <div className="between"><strong>{t('match')} {i + 1} · {formatTime(m.scheduledAt)}</strong><StatusPill status={m.status} /></div>
                 <div className="grid2 form-grid">
                   <div className="field">
                     <label>{t('teamA')}</label>
@@ -371,13 +375,10 @@ export function AdminSetup() {
                   </div>
                   <div className="field"><label>{t('dateTime')}</label><input type="datetime-local" value={toLocalInput(m.scheduledAt)} onChange={e => patchMatch(m.id, { scheduledAt: fromLocalInput(e.target.value) })} /></div>
                   <div className="field"><label>{t('defaultOvers')}</label><input type="number" min={1} max={50} value={m.oversLimit} onChange={e => patchMatch(m.id, { oversLimit: Number(e.target.value) })} /></div>
-                  <div className="field"><label>{t('scorerPin')}</label><input value={m.scorerPin} onChange={e => patchMatch(m.id, { scorerPin: e.target.value })} /></div>
+                  <div className="field"><label>{t('scorerPin')}</label><input inputMode="numeric" value={m.scorerPin} onChange={e => patchMatch(m.id, { scorerPin: e.target.value })} /></div>
                   <div className="field"><label>{t('venue')}</label><input value={m.venue} onChange={e => patchMatch(m.id, { venue: e.target.value })} /></div>
                 </div>
-                <div className="between">
-                  <button className="btn small btn-danger" onClick={() => setDraft(d => ({ ...d, matches: d.matches.filter(x => x.id !== m.id) }))}>{t('remove')}</button>
-                  <span className="tiny muted">{formatTime(m.scheduledAt)}</span>
-                </div>
+                <button className="btn small btn-danger" style={{ alignSelf: 'flex-start' }} onClick={() => setDraft(d => ({ ...d, matches: d.matches.filter(x => x.id !== m.id) }))}>{t('remove')}</button>
               </div>
             ))}
           </div>
@@ -392,27 +393,24 @@ export function AdminSetup() {
       {step === 3 && (
         <div className="stack">
           <div className="card stack">
-            <h2 className="section-title" style={{ margin: 0 }}>{t('stepReview')}</h2>
-            <div className="statline">{lang === 'te' ? draft.tournament.nameTe : draft.tournament.nameEn} • {draft.tournament.village}</div>
-            <div className="small muted">{draft.tournament.startDate} — {draft.tournament.endDate} • {draft.tournament.oversPerMatch} {t('overs')} • {draft.teams.length} {t('teams')} • {draft.players.length} {t('players')} • {draft.matches.length} {t('fixtures')}</div>
-            <div className="tiny muted">{t('reviewHint')}</div>
+            <div className="between">
+              <h2 className="section-title">{t('stepReview')}</h2>
+              <span className="pill pill-done">{draft.matches.length} {t('fixtures')}</span>
+            </div>
+            <div className="stat-strip" style={{ margin: '4px 0' }}>
+              <div className="stat"><div className="stat-val">{draft.teams.length}</div><div className="stat-label">{t('teams')}</div></div>
+              <div className="stat"><div className="stat-val">{draft.players.length}</div><div className="stat-label">{t('players')}</div></div>
+              <div className="stat"><div className="stat-val">{draft.tournament.oversPerMatch}</div><div className="stat-label">{t('overs')}</div></div>
+            </div>
+            <div className="small muted">{lang === 'te' ? draft.tournament.nameTe : draft.tournament.nameEn}{draft.tournament.village ? ` · ${draft.tournament.village}` : ''}</div>
           </div>
 
           <div className="card stack">
-            <h2 className="section-title" style={{ margin: 0 }}>{t('teams')} &amp; {t('players')}</h2>
-            {draft.teams.map(team => (
-              <div key={team.id} className="small">
-                <strong>{team.name}</strong> <span className="muted">({team.shortName})</span>: {draft.players.filter(p => p.teamId === team.id).map(p => p.name).join(', ') || '—'}
-              </div>
-            ))}
-          </div>
-
-          <div className="card stack">
-            <h2 className="section-title" style={{ margin: 0 }}>{t('fixtures')}</h2>
+            <h2 className="section-title">{t('fixtures')}</h2>
             {draft.matches.map((m, i) => (
-              <div key={m.id} className="between small" style={{ borderBottom: '1px solid var(--line)', paddingBottom: 6 }}>
-                <div><strong>{t('match')} {i + 1}:</strong> {teamName(m.teamAId)} {t('vs')} {teamName(m.teamBId)}</div>
-                <span className="tiny muted">{formatTime(m.scheduledAt)} • {m.oversLimit} {t('overs')}</span>
+              <div key={m.id} className="between small" style={{ borderBottom: '1px solid var(--line)', paddingBottom: 8 }}>
+                <div><strong>#{i + 1}</strong> {teamName(m.teamAId)} {t('vs')} {teamName(m.teamBId)}</div>
+                <span className="tiny muted">{formatTime(m.scheduledAt)}</span>
               </div>
             ))}
           </div>
@@ -420,12 +418,11 @@ export function AdminSetup() {
           {store.syncState === 'error' && <div className="notice error small">{store.syncError} <button className="btn small" onClick={store.retrySync}>{t('retry')}</button></div>}
           {store.syncState === 'saving' && <div className="notice small">{t('syncing')}</div>}
 
-          <div className="toolbar">
+          <div className="between">
             <button className="btn" onClick={() => setStep(2)}>{t('previous')}</button>
             <button className="btn btn-primary" onClick={() => void save()}>{t('saveSetup')}</button>
-            <button className="btn whatsapp" onClick={() => shareWhatsApp(`🏏 ${lang === 'te' ? draft.tournament.nameTe : draft.tournament.nameEn} — live scores: ${window.location.origin}${withTournamentPath('/', slug)}`)}>{t('shareWhatsApp')}</button>
-            {saved && <button className="btn btn-gold" onClick={() => nav(withTournamentPath('/admin/dashboard', slug))}>{t('openDashboard')}</button>}
           </div>
+          {saved && <button className="btn btn-gold btn-block" onClick={() => nav(withTournamentPath('/admin/dashboard', slug))}>{t('openDashboard')}</button>}
         </div>
       )}
     </div>

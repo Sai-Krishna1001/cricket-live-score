@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore, withTournamentPath } from '../lib/store';
 import { useAuth } from '../lib/auth';
+import { clearFailures, lockSeconds, recordFailure } from '../lib/rateLimit';
+import { Icon } from '../components/Icon';
 
 export function AdminEntry() {
   const { t } = useI18n();
@@ -20,16 +22,22 @@ export function AdminEntry() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true); setErr('');
+    const scope = `admin:${slug}`;
+    const wait = lockSeconds(scope);
+    if (wait > 0) { setErr(`${t('tooManyAttempts')} ${wait}s`); setBusy(false); return; }
     try {
       if (hasOwner) {
         await signIn(email, password);
+        clearFailures(scope);
         sessionStorage.setItem(`admin:${slug}`, '1');
         nav(withTournamentPath('/admin/dashboard', slug));
       } else if (pin.trim() === (tournament.adminPin || '9999')) {
+        clearFailures(scope);
         sessionStorage.setItem(`admin:${slug}`, '1');
         nav(withTournamentPath('/admin/dashboard', slug));
       } else {
-        setErr(t('wrongPin'));
+        const locked = recordFailure(scope);
+        setErr(locked > 0 ? `${t('tooManyAttempts')} ${locked}s` : t('wrongPin'));
       }
     } catch (error) {
       setErr(error instanceof Error ? error.message : String(error));
@@ -38,10 +46,11 @@ export function AdminEntry() {
   }
 
   return (
-    <div className="stack" style={{ maxWidth: 480, margin: '0 auto' }}>
+    <div className="stack" style={{ maxWidth: 460, margin: '0 auto' }}>
       <div>
-        <h1 className="page-title">{t('admin')} {t('login')}</h1>
-        <p className="muted">{hasOwner ? t('ownerLoginHint') : t('adminOnly')}</p>
+        <div className="eyebrow">{t('admin')}</div>
+        <h1 className="page-title">{t('login')}</h1>
+        <p className="small muted" style={{ margin: '6px 0 0' }}>{hasOwner ? t('ownerLoginHint') : t('adminOnly')}</p>
       </div>
       <form className="card stack" onSubmit={submit}>
         {hasOwner ? (
@@ -59,13 +68,12 @@ export function AdminEntry() {
         ) : (
           <div className="field">
             <label>PIN</label>
-            <input inputMode="numeric" value={pin} onChange={e => setPin(e.target.value)} placeholder="PIN" maxLength={8} />
+            <input inputMode="numeric" type="password" value={pin} onChange={e => setPin(e.target.value)} placeholder="••••" maxLength={8} autoComplete="off" />
           </div>
         )}
         {err && <div className="notice error">{err}</div>}
         {!canWrite && hasOwner && <div className="tiny muted">{t('readOnlyHint')}</div>}
-        <button className="btn btn-primary btn-block" type="submit" disabled={busy}>{busy ? '...' : t('continue')}</button>
-        {!hasOwner && <div className="tiny muted">{t('adminPinHint')}</div>}
+        <button className="btn btn-primary btn-block" type="submit" disabled={busy}><Icon name="admin" size={17} /> {busy ? '...' : t('continue')}</button>
       </form>
     </div>
   );

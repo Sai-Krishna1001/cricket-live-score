@@ -217,6 +217,7 @@ const strings = {
     noteRequired: 'Please enter an audit note.',
     marginRuns: 'Margin (runs)',
     marginWickets: 'Margin (wickets)',
+    tooManyAttempts: 'Too many wrong PINs. Try again in',
   },
   te: {
     appName: 'పొంగల్ కప్ 2026',
@@ -395,6 +396,7 @@ const strings = {
     noteRequired: 'దయచేసి ఆడిట్ గమనిక రాయండి.',
     marginRuns: 'తేడా (పరుగులు)',
     marginWickets: 'తేడా (వికెట్లు)',
+    tooManyAttempts: 'చాలాసార్లు తప్పు PIN వేశారు. మళ్లీ ప్రయత్నించడానికి',
     shareTournament: 'ఈ లింక్‌ను గ్రామ వాట్సాప్ గ్రూప్‌లో షేర్ చేయండి',
     createTournament: 'టూర్నమెంట్ సృష్టించు',
     createTournamentHint: 'మీ సొంత టూర్నమెంట్ లింక్ తయారు చేసుకోండి. స్కోరర్లు, గ్రామంతో షేర్ చేయండి.',
