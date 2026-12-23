@@ -78,6 +78,21 @@ export function MatchLive() {
 
         {state ? (
           <>
+            <div className="crease-strip" aria-label={`${t('batsman')} / ${t('bowler')}`}>
+              <div className="crease-player">
+                <span className="eyebrow">{t('striker')} · {t('batsman')}</span>
+                <strong>{state.striker?.name ?? '—'} <span className="mono">{state.striker ? `${state.striker.runs}(${state.striker.balls})*` : ''}</span></strong>
+              </div>
+              <div className="crease-player">
+                <span className="eyebrow">{t('nonStriker')} · {t('batsman')}</span>
+                <strong>{state.nonStriker?.name ?? '—'} <span className="mono">{state.nonStriker ? `${state.nonStriker.runs}(${state.nonStriker.balls})` : ''}</span></strong>
+              </div>
+              <div className="crease-player">
+                <span className="eyebrow">{t('bowler')}</span>
+                <strong>{state.bowler?.name ?? '—'} <span className="mono">{state.bowler ? `${state.bowler.overs}.${state.bowler.balls}-${state.bowler.runs}-${state.bowler.wickets}` : ''}</span></strong>
+              </div>
+            </div>
+
             <div className="team-row active">
               <div>
                 <div className="name">{batting?.name || 'Batting'}</div>
@@ -126,21 +141,6 @@ export function MatchLive() {
               </div>
               <div className="balls-row">
                 {state.currentOverBalls.length ? state.currentOverBalls.map((ball, i) => <BallChip key={i} value={ball} />) : <span className="tiny">—</span>}
-              </div>
-            </div>
-
-            <div className="crease-strip" aria-label={`${t('batsman')} / ${t('bowler')}`}>
-              <div className="crease-player">
-                <span className="eyebrow">{t('striker')} · {t('batsman')}</span>
-                <strong>{state.striker?.name ?? '—'} <span className="mono">{state.striker ? `${state.striker.runs}(${state.striker.balls})*` : ''}</span></strong>
-              </div>
-              <div className="crease-player">
-                <span className="eyebrow">{t('nonStriker')} · {t('batsman')}</span>
-                <strong>{state.nonStriker?.name ?? '—'} <span className="mono">{state.nonStriker ? `${state.nonStriker.runs}(${state.nonStriker.balls})` : ''}</span></strong>
-              </div>
-              <div className="crease-player">
-                <span className="eyebrow">{t('bowler')}</span>
-                <strong>{state.bowler?.name ?? '—'} <span className="mono">{state.bowler ? `${state.bowler.overs}.${state.bowler.balls}-${state.bowler.runs}-${state.bowler.wickets}` : ''}</span></strong>
               </div>
             </div>
 

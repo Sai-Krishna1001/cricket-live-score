@@ -221,6 +221,11 @@ test('viewer scoreboard clearly labels both batters and the bowler, with accurat
   assert.match(matchLive, /\{t\('nonStriker'\)\} · \{t\('batsman'\)\}/);
   assert.match(matchLive, /\{t\('bowler'\)\}/);
   assert.ok(matchLive.includes('displayBattingCard(state)') && matchLive.includes('displayBowlingCard(state)'));
+  assert.ok(
+    matchLive.indexOf('className="crease-strip"') < matchLive.indexOf('className="stat-strip"')
+    && matchLive.indexOf('className="crease-strip"') < matchLive.indexOf('className="balls-row"'),
+    'striker, non-striker and bowler must appear at the top of the card above target and balls',
+  );
   assert.ok(scorecard.includes('live crease figures authoritative'), 'scorecard must prioritise live crease stats');
   assert.ok(scoring.includes('pushCurrentPlayersToCards(next);'), 'cards must be synced on every ball');
   assert.ok(firebase.includes('memoryLocalCache()'), 'avoid stale cached demo scores/names');
