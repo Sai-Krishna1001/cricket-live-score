@@ -9,13 +9,10 @@ import { Icon } from '../components/Icon';
 export function CreateTournament() {
   const { t } = useI18n();
   const { createTournament } = useStore();
-  const { user, enabled, signUp, signIn, signOutUser } = useAuth();
+  const { user, signOutUser } = useAuth();
   const nav = useNavigate();
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [isSignUp, setIsSignUp] = useState(true);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -23,11 +20,6 @@ export function CreateTournament() {
     e.preventDefault();
     setBusy(true); setErr('');
     try {
-      if (enabled && !user) {
-        if (password.length < 6) throw new Error('Password must be at least 6 characters.');
-        if (isSignUp) await signUp(email, password);
-        else await signIn(email, password);
-      }
       if (name.trim().length < 2) throw new Error('Enter a tournament name');
       const rawSlug = slug.trim() || name;
       if (!/[a-z0-9]/i.test(rawSlug)) throw new Error('Enter a tournament link name with letters or numbers.');
@@ -48,29 +40,12 @@ export function CreateTournament() {
         <p className="small muted" style={{ margin: '6px 0 0' }}>{t('createTournamentHint')}</p>
       </div>
       <form className="card stack" onSubmit={submit}>
-        {enabled && (user ? (
+        {user && (
           <div className="notice success small between">
             <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{t('signedInAs')}: <strong>{user.email}</strong></span>
             <button type="button" className="btn small" onClick={() => void signOutUser()}>{t('signOut')}</button>
           </div>
-        ) : (
-          <div className="stack" style={{ gap: 10 }}>
-            <div className="segmented" style={{ gridTemplateColumns: '1fr 1fr' }}>
-              <button type="button" className={isSignUp ? 'active' : ''} onClick={() => setIsSignUp(true)}>{t('createAccount')}</button>
-              <button type="button" className={!isSignUp ? 'active' : ''} onClick={() => setIsSignUp(false)}>{t('signIn')}</button>
-            </div>
-            <div className="field">
-              <label>{t('email')}</label>
-              <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" required />
-            </div>
-            <div className="field">
-              <label>{t('password')}</label>
-              <input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="••••••" minLength={6} autoComplete={isSignUp ? 'new-password' : 'current-password'} required />
-            </div>
-            <div className="tiny muted">{t('ownerAccountHint')}</div>
-          </div>
-        ))}
-        <div className="divider" style={{ margin: '2px 0' }} />
+        )}
         <div className="field">
           <label>{t('newTournamentName')}</label>
           <input value={name} onChange={e => { setName(e.target.value); if (!slug) setSlug(slugify(e.target.value)); }} placeholder="Pongal Cup 2026" maxLength={80} />

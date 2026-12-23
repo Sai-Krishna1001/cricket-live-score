@@ -9,7 +9,7 @@ import { Icon } from './Icon';
 export function Layout() {
   const { lang, setLang, t } = useI18n();
   const { tournament, slug, ready, isAdmin, canWrite } = useStore();
-  const { user, signOutUser } = useAuth();
+  const { user, enabled: authEnabled, ready: authReady, signOutUser } = useAuth();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -28,6 +28,7 @@ export function Layout() {
   const admin = withTournamentPath('/admin', slug);
   const setup = withTournamentPath('/admin/setup', slug);
   const active = (path: string) => location.pathname.replace(/\/$/, '') === path.replace(/\/$/, '') ? 'active' : '';
+  const showCreate = !authEnabled || (authReady && Boolean(user));
   const title = lang === 'te' ? tournament.nameTe : tournament.nameEn;
   const followText = `🏏 Follow ${tournament.nameEn} live scores: ${window.location.origin}${home}`;
 
@@ -60,7 +61,9 @@ export function Layout() {
                 <nav className="menu-sheet" onClick={() => setMenuOpen(false)}>
                   <Link to={home} className={active(home)}><Icon name="home" size={17} /> {t('home')}</Link>
                   <button type="button" onClick={() => shareWhatsApp(followText)}><Icon name="share" size={17} /> {t('shareWhatsApp')}</button>
-                  <Link to="/new" className={active('/new')}><Icon name="plus" size={17} /> {t('createTournament')}</Link>
+                  {showCreate && <div className="menu-sep" />}
+                  {showCreate && <Link to="/new" className={active('/new')}><Icon name="plus" size={17} /> {t('createTournament')}</Link>}
+                  {showCreate && <Link to="/new/match" className={active('/new/match')}><Icon name="score" size={17} /> {t('createMatch')}</Link>}
                   {canWrite && <div className="menu-sep" />}
                   {canWrite && <Link to={scorer} className={active(scorer)}><Icon name="score" size={17} /> {t('scorer')}</Link>}
                   {isAdmin && <Link to={admin} className={active(admin)}><Icon name="admin" size={17} /> {t('admin')}</Link>}

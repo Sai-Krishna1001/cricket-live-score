@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  collection, doc, getDoc, getDocs, increment, onSnapshot, serverTimestamp, setDoc, writeBatch,
+  collection, doc, getDoc, getDocs, increment, onSnapshot, query, runTransaction, serverTimestamp, setDoc, where, writeBatch,
 } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
+import type { User } from 'firebase/auth';
 import { useLocation } from 'react-router-dom';
 import { matches as seedMatches, matchStates as seedStates, players as seedPlayers, teams as seedTeams, tournament as seedTournament } from '../data/seed';
 import type { Match, MatchState, Player, PointsRow, Team, Tournament } from './types';
@@ -10,6 +11,7 @@ import { statesFromMeta } from './metaState';
 import type { MatchSummary, MetaDoc } from './metaState';
 import { app, db, hasFirebase } from './firebase';
 import { calcPoints } from './cricket';
+import { emptyMatchState } from './scoring';
 import { makePin, slugify, uid } from './id';
 import { friendlyAuthError, useAuth } from './auth';
 
@@ -23,6 +25,26 @@ export type DB = {
 };
 
 export type { MatchSummary, MetaDoc };
+
+export type NewMatchInput = {
+  teamAId?: string;
+  teamBId?: string;
+  teamAName?: string;
+  teamAShortName?: string;
+  teamBName?: string;
+  teamBShortName?: string;
+  oversLimit: number;
+  scheduledAt: string;
+  venue: string;
+  scorerPin: string;
+};
+
+export type OwnedTournament = {
+  slug: string;
+  name: string;
+  teams: Team[];
+  oversPerMatch: number;
+};
 
 type PendingWrite = {
   meta: MetaDoc;
@@ -112,6 +134,37 @@ export function withTournamentPath(path: string, slug?: string) {
   return `/t/${encodeURIComponent(s)}${path === '/' ? '' : path}`;
 }
 
+function ownsTournamentDoc(t: Tournament, u: Pick<User, 'uid' | 'email'> | null | undefined) {
+  if (!u) return false;
+  if (t.ownerUid) return t.ownerUid === u.uid;
+  if (t.ownerEmail) return t.ownerEmail.toLowerCase() === (u.email ?? '').toLowerCase();
+  return (u.email ?? '').toLowerCase() === DEMO_OWNER_EMAIL;
+}
+
+/** Tournaments the signed-in account is allowed to manage (for Create match). */
+export async function listOwnedTournaments(u: Pick<User, 'uid' | 'email'> | null | undefined): Promise<OwnedTournament[]> {
+  if (!hasFirebase || !db || !u) return [];
+  const col = collection(db, 'tournaments');
+  const [byUid, byEmail, demo] = await Promise.all([
+    getDocs(query(col, where('tournament.ownerUid', '==', u.uid))),
+    u.email ? getDocs(query(col, where('tournament.ownerEmail', '==', u.email.toLowerCase()))) : Promise.resolve(null),
+    u.email?.toLowerCase() === DEMO_OWNER_EMAIL ? getDoc(doc(db, 'tournaments', 'default')) : Promise.resolve(null),
+  ]);
+  const found = new Map<string, OwnedTournament>();
+  const add = (id: string, data: MetaDoc) => {
+    found.set(id, {
+      slug: id,
+      name: data.tournament?.nameEn || id,
+      teams: data.teams ?? [],
+      oversPerMatch: data.tournament?.oversPerMatch ?? 10,
+    });
+  };
+  byUid.forEach(s => add(s.id, s.data() as MetaDoc));
+  byEmail?.forEach(s => add(s.id, s.data() as MetaDoc));
+  if (demo?.exists()) add('default', demo.data() as MetaDoc);
+  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
 function toMeta(dbData: DB): MetaDoc {
   const liveMatch = dbData.matches.find(m => m.status === 'live' || m.status === 'innings_break');
   const results: Record<string, MatchSummary> = {};
@@ -170,6 +223,10 @@ type Store = DB & {
   applySetup: (setup: { tournament: Tournament; teams: Team[]; players: Player[]; matches: Match[] }) => Promise<string>;
   resetDemo: () => void;
   createTournament: (name: string, preferredSlug?: string) => Promise<string>;
+  /** Create a one-match tournament with its own shareable link, owned by the signed-in account. */
+  createStandaloneMatch: (title: string, preferredSlug: string, input: NewMatchInput) => Promise<{ slug: string; matchId: string }>;
+  /** Add a fixture to an existing tournament owned by the signed-in account. */
+  addMatchToTournament: (targetSlug: string, input: NewMatchInput) => Promise<{ slug: string; matchId: string }>;
   /** True for the tournament owner/admin (full management including scorer invitations). */
   isAdmin: boolean;
   /** True for an admin-invited scorer signed in with their own account. */
@@ -441,6 +498,128 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return nextSlug;
   }
 
+  async function createStandaloneMatch(title: string, preferredSlug: string, input: NewMatchInput) {
+    const liveUser = app ? getAuth(app).currentUser : user;
+    if (hasFirebase && db && !liveUser) throw new Error('Sign in to create a match.');
+    const rawSlug = (preferredSlug || title).trim();
+    if (!/[a-z0-9]/i.test(rawSlug)) throw new Error('Choose a link name with letters or numbers.');
+    const nextSlug = slugify(rawSlug);
+    if (!nextSlug || nextSlug === 'default') throw new Error('Choose a different link name.');
+    const cleanTitle = title.trim() || `${input.teamAName || 'Team A'} vs ${input.teamBName || 'Team B'}`;
+    const colors = ['#047857', '#F59E0B'];
+    const teamA: Team = {
+      id: uid('team'),
+      name: (input.teamAName || 'Team A').trim(),
+      shortName: (input.teamAShortName || (input.teamAName || 'A').slice(0, 3)).trim().toUpperCase(),
+      color: colors[0],
+    };
+    const teamB: Team = {
+      id: uid('team'),
+      name: (input.teamBName || 'Team B').trim(),
+      shortName: (input.teamBShortName || (input.teamBName || 'B').slice(0, 3)).trim().toUpperCase(),
+      color: colors[1],
+    };
+    const match: Match = {
+      id: uid('m'),
+      matchNumber: 1,
+      teamAId: teamA.id,
+      teamBId: teamB.id,
+      oversLimit: input.oversLimit,
+      scheduledAt: input.scheduledAt,
+      status: 'upcoming',
+      scorerPin: input.scorerPin,
+      venue: input.venue,
+    };
+    const base = createFreshDb(cleanTitle);
+    const next = normalizeDb({
+      ...base,
+      tournament: {
+        ...base.tournament,
+        slug: nextSlug,
+        nameEn: cleanTitle,
+        nameTe: cleanTitle,
+        oversPerMatch: input.oversLimit,
+        ownerUid: liveUser?.uid ?? user?.uid,
+        ownerEmail: liveUser?.email ?? user?.email ?? undefined,
+      },
+      teams: [teamA, teamB],
+      players: [],
+      matches: [match],
+      states: { [match.id]: emptyMatchState(match) },
+    });
+    if (hasFirebase && db) {
+      try {
+        const existing = await getDoc(doc(db, 'tournaments', nextSlug));
+        if (existing.exists()) throw new Error(`Link "${nextSlug}" is already taken. Try a different link name.`);
+        const ref = doc(db, 'tournaments', nextSlug);
+        // Parent must be committed before writing its state subcollection (rules read the parent).
+        await setDoc(ref, { ...toMeta(next), updatedAt: serverTimestamp() }, { merge: true });
+        await setDoc(doc(ref, 'states', match.id), next.states[match.id], { merge: true });
+      } catch (e) {
+        throw new Error(friendlyAuthError(e));
+      }
+    } else {
+      setDbState(next);
+      saveLocal(next);
+    }
+    return { slug: nextSlug, matchId: match.id };
+  }
+
+  async function addMatchToTournament(targetSlug: string, input: NewMatchInput) {
+    const liveUser = app ? getAuth(app).currentUser : user;
+    if (hasFirebase && db && !liveUser) throw new Error('Sign in to create a match.');
+    const s = slugify(targetSlug);
+    if (!s) throw new Error('Choose a tournament first.');
+    const teamAId = input.teamAId;
+    const teamBId = input.teamBId;
+    if (!teamAId || !teamBId || teamAId === teamBId) throw new Error('Choose two different teams.');
+    if (hasFirebase && db) {
+      const ref = doc(db, 'tournaments', s);
+      try {
+        const match = await runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref);
+          if (!snap.exists()) throw new Error('Tournament not found.');
+          const data = snap.data() as MetaDoc;
+          if (!ownsTournamentDoc(data.tournament, liveUser)) throw new Error('Only the tournament owner can add matches.');
+          const teams = data.teams ?? [];
+          if (!teams.some(x => x.id === teamAId) || !teams.some(x => x.id === teamBId)) {
+            throw new Error('Choose two teams from this tournament.');
+          }
+          const nextMatch: Match = {
+            id: uid('m'),
+            matchNumber: (data.matches?.length ?? 0) + 1,
+            teamAId,
+            teamBId,
+            oversLimit: input.oversLimit,
+            scheduledAt: input.scheduledAt,
+            status: 'upcoming',
+            scorerPin: input.scorerPin,
+            venue: input.venue,
+          };
+          tx.update(ref, { matches: [...(data.matches ?? []), nextMatch], updatedAt: serverTimestamp() });
+          return nextMatch;
+        });
+        return { slug: s, matchId: match.id };
+      } catch (e) {
+        throw new Error(friendlyAuthError(e));
+      }
+    }
+    if (s !== slug) throw new Error('Select this tournament first to add a match in local mode.');
+    const nextMatch: Match = {
+      id: uid('m'),
+      matchNumber: dbState.matches.length + 1,
+      teamAId,
+      teamBId,
+      oversLimit: input.oversLimit,
+      scheduledAt: input.scheduledAt,
+      status: 'upcoming',
+      scorerPin: input.scorerPin,
+      venue: input.venue,
+    };
+    commit(normalizeDb({ ...dbState, matches: [...dbState.matches, nextMatch] }), true);
+    return { slug, matchId: nextMatch.id };
+  }
+
   async function ensureTournament(name?: string) {
     if (slug !== 'default') return slug;
     return createTournament(name || 'New Tournament');
@@ -535,6 +714,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     },
     resetDemo: () => commit(seedDb(), true),
     createTournament,
+    createStandaloneMatch,
+    addMatchToTournament,
     ensureTournament,
   }), [dbState, ready, syncState, syncError, slug, docId, canWrite, isAdmin, invitedScorer, userEmail, user, analytics]);
 

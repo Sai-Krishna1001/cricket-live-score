@@ -1,11 +1,12 @@
 # Cricket Live Score — Production Guide
 
-Mobile-first live cricket scoring and scoreboard platform. Anyone can create their own tournament, get a shareable link, and let scorers update ball-by-ball from their phones while thousands follow live without logging in.
+Mobile-first live cricket scoring and scoreboard platform. Signed-in organizers can create tournaments and matches, get shareable links, and let scorers update ball-by-ball from their phones while thousands follow live without logging in.
 
 Live demo: **https://cricket-live-score-1980d.web.app**
 
 ## What it supports
-- **Create any tournament** at `/new`: name, easy-to-share slug (`/t/your-link`), owner email account, admin PIN, scorer PIN, overs, venues, points, teams/players, auto fixtures
+- **Create any tournament** at `/new`: name, easy-to-share slug (`/t/your-link`), owner email account, scorer PIN, overs, venues, points, teams/players, auto fixtures
+- **Create a match** at `/new/match` (sign-in required): a standalone single match with its own `/t/<slug>` share link and two teams, OR add a fixture to a tournament you own
 - **Owner login with email/password** works on any phone (recovery/portability); public viewers need no login
 - **Public home** with Live / Upcoming / Completed tabs, hero live card, points table, and view counts
 - **Cricbuzz-style match page**: chase equation (target / need / balls / RRR), current over, recent balls, batting & bowling scorecards, extras, toss, result text, last-updated timestamp
@@ -14,7 +15,7 @@ Live demo: **https://cricket-live-score-1980d.web.app**
 - **Mobile-first UI** (360–430px base): stadium-dark live hero, thumb-zone fixed scorer pad (`0–6` + Undo), collapsible extras/wicket panels, large touch targets, safe-area padding, skeleton loading, compact header menu (no scorer/admin tabs shown to public viewers)
 - **English + తెలుగు** UI (missing Telugu strings fall back to English)
 - **WhatsApp sharing** of tournament and match links
-- Regression checks: `pnpm test` (36 scoring/cricket rules + 10 helper/rules/access checks)
+- Regression checks: `pnpm test` (36 scoring/cricket rules + 11 helper/rules/access checks)
 
 ## Who can score or administer
 Public viewers follow live links with **no login** and have **no scoring or admin access**. Both scorer and admin pages require email/password sign-in:
@@ -40,8 +41,9 @@ Public viewers follow live links with **no login** and have **no scoring or admi
 | Admin login | `/admin` | `/t/<slug>/admin` |
 | Setup wizard | `/admin/setup` | `/t/<slug>/admin/setup` |
 | Create new | `/new` | `/new` |
+| Create match | `/new/match` | `/new/match` |
 
-The legacy `tournaments/default` demo document remains public-read so existing shared links keep working, but is administered only by `DEMO_OWNER_EMAIL` and uses admin-issued scorer invites. New tournaments created at `/new` are owned by the signed-in email account and protected by Firestore rules.
+Both creation options appear only in the menu of a signed-in account; direct visits to `/new` or `/new/match` while signed out show a sign-in/create-account gate, and Firestore rules independently require `ownerUid == request.auth.uid` for new tournaments and owner access for adding fixtures. The legacy `tournaments/default` demo document remains public-read so existing shared links keep working, but is administered only by `DEMO_OWNER_EMAIL` and uses admin-issued scorer invites. New tournaments and matches are owned by the signed-in email account and protected by Firestore rules.
 
 ## Scaling to ~10,000 concurrent viewers
 The app is designed to avoid "one Firestore read per viewer per ball":
@@ -73,7 +75,7 @@ pnpm lint
 Without Firebase env vars, the app runs in LocalStorage demo mode (cross-tab sync only).
 
 ## Project structure
-- `src/pages/` — Home, MatchLive, CreateTournament, Scorer*, Admin*, MatchSetup
+- `src/pages/` — Home, MatchLive, CreateTournament, CreateMatch, Scorer*, Admin*, MatchSetup
 - `src/lib/store.tsx` — split realtime data model, throttled writes, offline queue, analytics
 - `src/lib/scoring.ts` — Cricbuzz-style ball-by-ball engine, manual results & audit
 - `src/lib/cricket.ts` — points/NRR/result text

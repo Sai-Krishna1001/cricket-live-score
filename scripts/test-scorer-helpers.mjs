@@ -113,6 +113,25 @@ test('viewer routes only render read-only match and tournament pages', () => {
   for (const r of viewRoutes) assert.ok(app.includes(r), `missing viewer route ${r}`);
 });
 
+test('creating tournaments and matches requires sign-in in the UI and Firestore rules', () => {
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const layout = readFileSync(new URL('../src/components/Layout.tsx', import.meta.url), 'utf8');
+  const gate = readFileSync(new URL('../src/components/RequireSignIn.tsx', import.meta.url), 'utf8');
+  const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
+
+  for (const path of ['/new', '/new/match', '/t/:slug/new', '/t/:slug/new/match']) {
+    assert.ok(app.includes(`<Route path="${path}" element={<RequireSignIn>`), `creation route ${path} must be sign-in gated`);
+  }
+  assert.match(gate, /if \(user\) return <>{children}<\/>/);
+  assert.match(gate, /if \(!enabled\) return <>{children}<\/>/);
+  assert.match(layout, /const showCreate = !authEnabled \|\| \(authReady && Boolean\(user\)\);/);
+  const createLinks = layout.split('\n').filter(line => /to="\/new/.test(line));
+  assert.equal(createLinks.length, 2, 'Create tournament and Create match links must both exist');
+  assert.ok(createLinks.every(line => /\{showCreate &&/.test(line)), 'creation links must be hidden when signed out');
+  assert.match(rules, /request\.resource\.data\.tournament\.ownerUid == request\.auth\.uid/);
+  assert.match(rules, /hasOwner\(resource\.data\)[\s\S]*?ownerOf\(resource\.data\)/);
+});
+
 test('results-derived display states are render-safe before full state arrives', () => {
   const states = statesFromMeta({
     results: {
