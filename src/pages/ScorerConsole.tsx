@@ -21,6 +21,7 @@ import {
   type BallInput,
   type Pick as PlayerPick,
 } from '../lib/scoring';
+import { displayCrease, displayOverBalls } from '../lib/scorecard';
 import { BallChip, oversText } from '../components/ScoreBits';
 import { PlayerPicker, NEW_PLAYER, type PlayerOption } from '../components/PlayerPicker';
 
@@ -128,6 +129,8 @@ export function ScorerConsole() {
     name: player.name,
     figures: stats ? `${stats.runs}(${stats.balls})` : undefined,
   }));
+  const crease = displayCrease(state);
+  const overBalls = displayOverBalls(state);
 
   function teamName(teamId?: string) {
     return getTeam(teamId)?.name ?? teamId ?? '';
@@ -334,9 +337,9 @@ export function ScorerConsole() {
           )}
         </div>
         <div className="stat-strip" style={{ margin: '4px 0 0' }}>
-          <div className="stat"><div className="stat-val small" style={{ fontWeight: 800 }}>{state.striker?.name ?? '—'}*</div><div className="stat-label">{state.striker?.runs ?? 0}({state.striker?.balls ?? 0}) · {t('striker')}</div></div>
-          <div className="stat"><div className="stat-val small" style={{ fontWeight: 800 }}>{state.nonStriker?.name ?? '—'}</div><div className="stat-label">{state.nonStriker?.runs ?? 0}({state.nonStriker?.balls ?? 0}) · {t('nonStriker')}</div></div>
-          <div className="stat"><div className="stat-val small" style={{ fontWeight: 800 }}>{state.bowler?.name ?? '—'}</div><div className="stat-label">{state.bowler ? `${state.bowler.overs}.${state.bowler.balls}-${state.bowler.runs}-${state.bowler.wickets}` : t('chooseNextBowler')} · {t('bowler')}</div></div>
+          <div className="stat"><div className="stat-val small" style={{ fontWeight: 800 }}>{crease.striker?.name ?? '—'}*</div><div className="stat-label">{crease.striker?.runs ?? 0}({crease.striker?.balls ?? 0}) · {t('striker')}</div></div>
+          <div className="stat"><div className="stat-val small" style={{ fontWeight: 800 }}>{crease.nonStriker?.name ?? '—'}</div><div className="stat-label">{crease.nonStriker?.runs ?? 0}({crease.nonStriker?.balls ?? 0}) · {t('nonStriker')}</div></div>
+          <div className="stat"><div className="stat-val small" style={{ fontWeight: 800 }}>{crease.bowler?.name ?? '—'}</div><div className="stat-label">{crease.bowler ? `${crease.bowler.overs}.${crease.bowler.balls}-${crease.bowler.runs}-${crease.bowler.wickets}` : t('chooseNextBowler')} · {t('bowler')}</div></div>
         </div>
         <div className="between tiny muted">
           <button className="btn small btn-ghost" disabled={!canScore || locked} onClick={() => commit(swapStrike(state), t('swapStriker'))}>⇄ {t('swapStriker')}</button>
@@ -347,7 +350,7 @@ export function ScorerConsole() {
             <span>{t('thisOver')}</span>
             {state.lastBallLabel && <span>{t('lastBall')}: {state.lastBallLabel}</span>}
           </div>
-          <div className="balls-row">{state.currentOverBalls.map((b, i) => <BallChip key={i} value={b} />)}</div>
+          <div className="balls-row">{overBalls.map((b, i) => <BallChip key={i} value={b} />)}</div>
         </div>
         {finished && <div className="notice small">{state.resultTextEn || t('matchFinished')}</div>}
         {msg && <div className={`notice ${msg.ok ? 'success' : 'error'} tiny`}>{msg.text}</div>}
@@ -432,7 +435,7 @@ export function ScorerConsole() {
       <div className="score-dock">
         <div className="dock-label tiny muted">
           <span>{t('ballEntry')} · {batting?.shortName || batting?.name}</span>
-          <span>{t('thisOver')}: {state.currentOverBalls.length}/6</span>
+          <span>{t('thisOver')}: {overBalls.length}/6</span>
         </div>
         <div className="mode-bar">
           <div className="mode-tabs" role="tablist" aria-label={t('ballEntry')}>

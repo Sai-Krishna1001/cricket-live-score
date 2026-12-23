@@ -4,6 +4,9 @@ import {
   finishInnings, markManualResult, swapStrike,
 } from '../src/lib/scoring.ts';
 import { calcPoints } from '../src/lib/cricket.ts';
+import {
+  displayBattingCard, displayBowlingCard, displayCrease, displayOverBalls, repairDisplayState,
+} from '../src/lib/scorecard.ts';
 
 const roster = [
   { id: 'p1', teamId: 'a', name: 'P1' },
@@ -496,6 +499,199 @@ test('batting and bowling cards stay in sync with striker, non-striker and bowle
   assert.equal(state.battingCard.find(b => b.playerId === 'p3')?.out, undefined);
   assert.equal(state.bowlingCard.find(b => b.playerId === 'p4')?.wickets, 1);
   assert.equal(state.bowler.name, 'P4');
+});
+
+test('runs completed on a run out are credited to the striker but not charged to the bowler', () => {
+  const state = makeState({ overRunsConceded: 0 });
+  const out = applyBall(makeMatch(), state, {
+    kind: 'wicket', runs: 1, wicketKind: 'run_out',
+    newBatter: { playerId: 'p3', name: 'P3' },
+  }, roster, teamName).state;
+  assert.equal(out.score, 1);
+  assert.equal(out.bowler.runs, 0);
+  assert.equal(out.bowler.wickets, 0);
+  assert.equal(out.overRunsConceded, 0);
+  assert.equal(out.battingCard.find(b => b.playerId === 'p1')?.runs, 1);
+});
+
+test('dismissed batters never appear in the incoming batter picker or as replacements', () => {
+  const dismissed = makeState({
+    striker: { playerId: 'p2', name: 'P2', runs: 8, balls: 4, fours: 1, sixes: 0 },
+    nonStriker: { playerId: 'p3', name: 'P3', runs: 12, balls: 7, fours: 0, sixes: 1 },
+    battingCard: [
+      { playerId: 'p1', name: 'P1', runs: 3, balls: 2, fours: 0, sixes: 0, out: 'bowled P4' },
+    ],
+  });
+  assert.deepEqual(eligibleBatters(dismissed, roster).map(x => x.player.id), []);
+  assert.throws(() => applyBall(makeMatch(), dismissed, {
+    kind: 'wicket', wicketKind: 'caught', outPlayer: { playerId: 'p2', name: 'P2' },
+    newBatter: { playerId: 'p1', name: 'P1' },
+  }, roster, teamName), /already out/);
+  assert.throws(() => applyBall(makeMatch(), dismissed, {
+    kind: 'wicket', wicketKind: 'caught', outPlayer: { playerId: 'p2', name: 'P2' },
+    newBatter: { playerId: 'p3', name: 'P3' },
+  }, roster, teamName), /already at the crease/);
+});
+
+test('returning bowler keeps cumulative figures through a full second spell', () => {
+  let state = makeState({
+    oversCompleted: 1, ballsInOver: 0, needsBowler: true, previousBowlerId: 'p4',
+    score: 8, overRunsConceded: 0,
+    bowler: undefined,
+    bowlingCard: [{ playerId: 'p4', name: 'P4', overs: 1, balls: 0, maidens: 0, runs: 8, wickets: 1 }],
+  });
+  state = assignNextBowler(state, { playerId: 'p5', name: 'P5' }, roster);
+  for (let i = 0; i < 6; i++) {
+    state = applyBall(makeMatch(), state, { kind: 'run', runs: 1 }, roster, teamName).state;
+    if (state.needsBowler) state = assignNextBowler(state, { playerId: 'p4', name: 'P4' }, roster);
+  }
+  assert.equal(state.bowler.playerId, 'p4');
+  assert.equal(state.bowler.overs, 1);
+  assert.equal(state.bowler.runs, 8);
+  assert.equal(state.bowler.wickets, 1);
+  const cardRow = state.bowlingCard.find(b => b.playerId === 'p4');
+  assert.equal(cardRow.overs, 1);
+  assert.equal(cardRow.runs, 8);
+  state = applyBall(makeMatch(), state, { kind: 'run', runs: 4 }, roster, teamName).state;
+  assert.equal(state.bowler.runs, 12);
+  assert.equal(state.bowlingCard.find(b => b.playerId === 'p4').runs, 12);
+});
+
+test('a batter retired hurt may resume with preserved figures', () => {
+  const retired = applyBall(makeMatch(), makeState(), {
+    kind: 'wicket', runs: 12, wicketKind: 'retired_hurt',
+    newBatter: { playerId: 'p3', name: 'P3' },
+  }, roster, teamName).state;
+  assert.ok(eligibleBatters(retired, roster).some(x => x.player.id === 'p1'));
+  const state = makeState({
+    striker: { playerId: 'p2', name: 'P2', runs: 5, balls: 3, fours: 0, sixes: 0 },
+    nonStriker: { playerId: 'p3', name: 'P3', runs: 0, balls: 0, fours: 0, sixes: 0 },
+    battingCard: retired.battingCard,
+  });
+  const out = applyBall(makeMatch(), state, {
+    kind: 'wicket', wicketKind: 'bowled', outPlayer: { playerId: 'p3', name: 'P3' },
+    newBatter: { playerId: 'p1', name: 'P1' },
+  }, roster, teamName).state;
+  assert.equal(out.wickets, 1);
+  assert.equal(out.battingCard.find(b => b.playerId === 'p1').runs, 12);
+  assert.equal(out.battingCard.find(b => b.playerId === 'p1').out, undefined);
+  assert.equal(out.nonStriker.playerId, 'p1');
+  assert.equal(out.nonStriker.runs, 12);
+});
+
+test('viewer scorecard repairs legacy stale crease and per-spell bowler figures from ball events', () => {
+  const raw = [
+    [4, '1', 'run', 1, 'p5', 'p4', 'p1'],
+    [5, '3', 'run', 3, 'p4', 'p5', 'p1'],
+    [6, '6', 'run', 6, 'p4', 'p5', 'p1'],
+    [7, '2', 'run', 2, 'p4', 'p5', 'p1'],
+    [8, 'RO+1', 'wicket', 1, 'p6', 'p5', 'p1', { isWicket: true, kind: 'run_out', outPlayerId: 'p4', outName: 'Suresh', newPlayerId: 'p6', newName: 'Venkat' }],
+    [9, '1', 'run', 1, 'p5', 'p6', 'p1'],
+    [10, 'B', 'wicket', 0, 'p_gen9', 'p5', 'p2', { isWicket: true, kind: 'bowled', outPlayerId: 'p6', outName: 'Venkat', newPlayerId: 'p_gen9', newName: 'Srinu' }],
+    [11, '2', 'run', 2, 'p_gen9', 'p5', 'p2'],
+    [12, '1', 'run', 1, 'p5', 'p_gen9', 'p2'],
+    [13, '1', 'run', 1, 'p_gen9', 'p5', 'p2'],
+    [14, '1', 'run', 1, 'p5', 'p_gen9', 'p2'],
+    [15, '6', 'run', 6, 'p5', 'p_gen9', 'p2'],
+    [16, 'C+2', 'wicket', 2, 'p5', 'p6', 'p3', { isWicket: true, kind: 'caught', outPlayerId: 'p_gen9', outName: 'Srinu', newPlayerId: 'p6', newName: 'Venkat' }],
+    [17, '1', 'run', 1, 'p6', 'p5', 'p3'],
+    [18, '2', 'run', 2, 'p6', 'p5', 'p3'],
+    [19, '1', 'run', 1, 'p5', 'p6', 'p3'],
+    [20, '1', 'run', 1, 'p6', 'p5', 'p3'],
+    [21, '3', 'run', 3, 'p5', 'p6', 'p3'],
+    [22, '1', 'run', 1, 'p5', 'p6', 'p1'],
+    [23, '2', 'run', 2, 'p5', 'p6', 'p1'],
+    [24, '3', 'run', 3, 'p6', 'p5', 'p1'],
+    [25, '6', 'run', 6, 'p6', 'p5', 'p1'],
+  ];
+  const ballEvents = raw.map(([seq, label, type, runsBat, strikerId, nonStrikerId, bowlerId, wicket]) => ({
+    id: `b${seq}`, matchId: 'm1', innings: 2, seq, type, runsBat, runsExtra: 0,
+    totalRuns: runsBat, legalBall: true, label, wicket, strikerId, nonStrikerId,
+    bowlerId, timestamp: '2026-12-23T19:11:32.823Z',
+  }));
+  const legacy = makeState({
+    innings: 2, score: 47, wickets: 3, oversCompleted: 3, ballsInOver: 4,
+    striker: { playerId: 'p6', name: 'Venkat', runs: 13, balls: 5, fours: 0, sixes: 1 },
+    nonStriker: { playerId: 'p5', name: 'Anil', runs: 19, balls: 8, fours: 0, sixes: 1 },
+    bowler: { playerId: 'p1', name: 'Ravi', overs: 0, balls: 4, maidens: 0, runs: 26, wickets: 0 },
+    battingCard: [
+      { playerId: 'p4', name: 'Suresh', runs: 10, balls: 4, fours: 0, sixes: 1, out: 'run out' },
+      { playerId: 'p6', name: 'Venkat', runs: 0, balls: 0, fours: 0, sixes: 0, out: 'bowled Kumar' },
+      { playerId: 'p_gen9', name: 'Srinu', runs: 4, balls: 3, fours: 0, sixes: 0, out: 'caught Siva' },
+    ],
+    bowlingCard: [
+      { playerId: 'p1', name: 'Ravi', overs: 0, balls: 0, maidens: 0, runs: 14, wickets: 0 },
+      { playerId: 'p2', name: 'Kumar', overs: 1, balls: 0, maidens: 0, runs: 11, wickets: 1 },
+      { playerId: 'p3', name: 'Siva', overs: 1, balls: 0, maidens: 0, runs: 10, wickets: 1 },
+    ],
+    currentOverBalls: ['1', '2', '3', '6'],
+    ballEvents,
+  });
+
+  const batting = displayBattingCard(legacy);
+  assert.equal(batting.length, 4);
+  assert.equal(batting.find(b => b.playerId === 'p6')?.out, undefined);
+  assert.equal(batting.find(b => b.playerId === 'p4')?.out, 'run out');
+  const crease = displayCrease(legacy);
+  assert.equal(crease.striker.playerId, 'p6');
+  assert.equal(crease.nonStriker.playerId, 'p5');
+  // Bowler figures span both spells; the run-out run and wicket are not charged to Ravi.
+  assert.equal(crease.bowler.overs, 1);
+  assert.equal(crease.bowler.balls, 4);
+  assert.equal(crease.bowler.runs, 25);
+  assert.equal(crease.bowler.wickets, 0);
+  const bowling = displayBowlingCard(legacy);
+  // 46 runs charged to bowlers + 1 run completed on the run out = 47 team runs;
+  // 2 bowler wickets + 1 run out = 3 wickets.
+  assert.equal(bowling.reduce((a, b) => a + b.runs, 0), 46);
+  assert.equal(bowling.reduce((a, b) => a + b.wickets, 0), 2);
+  assert.equal(bowling.reduce((a, b) => a + b.overs * 6 + b.balls, 0), 22);
+  assert.deepEqual(displayOverBalls(legacy), ['1', '2', '3', '6']);
+  assert.equal(repairDisplayState(legacy).score, 47);
+});
+
+test('event replay reproduces exact batting and bowling figures for clean states', () => {
+  let state = makeState();
+  const play = (input) => {
+    if (state.needsBowler) {
+      const pick = state.previousBowlerId === 'p4'
+        ? { playerId: 'p5', name: 'P5' }
+        : { playerId: 'p4', name: 'P4' };
+      state = assignNextBowler(state, pick, roster);
+    }
+    state = applyBall(makeMatch(), state, input, roster, teamName).state;
+  };
+  play({ kind: 'run', runs: 1 });
+  play({ kind: 'run', runs: 4 });
+  play({ kind: 'wide', runs: 1 });
+  play({ kind: 'wicket', wicketKind: 'bowled', newBatter: { playerId: 'p3', name: 'P3' } });
+  play({ kind: 'run', runs: 2 });
+  play({ kind: 'run', runs: 1 });
+  play({ kind: 'run', runs: 0 });
+  play({ kind: 'run', runs: 6 });
+  // Corrupt stored figures to prove the viewer rebuilds them from the event log.
+  const corrupted = {
+    ...state,
+    striker: { ...state.striker, runs: 0, balls: 0 },
+    battingCard: [],
+    bowler: { ...state.bowler, overs: 0, balls: 0, runs: 0, wickets: 0 },
+    bowlingCard: [],
+  };
+  const crease = displayCrease(corrupted);
+  assert.equal(crease.striker.playerId, state.striker.playerId);
+  assert.equal(crease.striker.runs, state.striker.runs);
+  assert.equal(crease.striker.balls, state.striker.balls);
+  assert.equal(crease.nonStriker.runs, state.nonStriker.runs);
+  assert.equal(crease.bowler.runs, state.bowler.runs);
+  assert.equal(crease.bowler.wickets, state.bowler.wickets);
+  assert.equal(
+    displayBattingCard(corrupted).reduce((a, b) => a + b.runs, 0) + corrupted.extras.total,
+    corrupted.score,
+  );
+  assert.equal(
+    displayBowlingCard(corrupted).reduce((a, b) => a + b.runs, 0),
+    corrupted.score - corrupted.extras.byes - corrupted.extras.legbyes,
+  );
 });
 
 console.log('\nAll scoring checks passed.');

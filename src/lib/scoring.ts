@@ -344,13 +344,12 @@ export function setManualRevision(
   return next;
 }
 
-/** Start a new over while preserving a returning bowler's innings figures. */
+/** Start a new over while preserving a returning bowler's cumulative innings figures.
+ *  Cricket scoring tracks a bowler's totals across all spells in an innings, not per over. */
 export function bowlerForNewOver(state: MatchState, pick: Pick): BowlerStats {
   const prev = state.bowlingCard.find(b => b.playerId === pick.playerId || b.name === pick.name)
     ?? (state.bowler?.playerId === pick.playerId ? state.bowler : undefined);
-  return prev
-    ? { ...prev, overs: 0, balls: 0 }
-    : bowlerStats(pick);
+  return prev ? { ...prev } : bowlerStats(pick);
 }
 
 /** Eligible bowlers for the next over, excluding the bowler of the previous over. */
@@ -366,11 +365,17 @@ export function eligibleBowlers(state: MatchState, roster: Player[]) {
       - (b.figures ? oversToBalls(b.figures.overs, b.figures.balls) : 0));
 }
 
-/** Eligible incoming batters, excluding the two currently at the crease. */
+/** Eligible incoming batters: dismissed batters cannot bat again,
+ *  except a batter who retired hurt and is allowed to resume the innings. */
 export function eligibleBatters(state: MatchState, roster: Player[]) {
-  const atCrease = new Set([state.striker?.playerId, state.nonStriker?.playerId]);
+  const atCrease = [state.striker, state.nonStriker].filter((p): p is BatterStats => Boolean(p));
+  const dismissed = (state.battingCard ?? []).filter(b => b.out && b.out !== 'retired hurt');
+  const canReceive = (p: Player) =>
+    p.teamId === state.battingTeamId
+    && !atCrease.some(b => b.playerId === p.id || b.name === p.name)
+    && !dismissed.some(b => b.playerId === p.id || b.name === p.name);
   return roster
-    .filter(p => p.teamId === state.battingTeamId && !atCrease.has(p.id))
+    .filter(canReceive)
     .map(player => ({
       player,
       stats: state.battingCard.find(b => b.playerId === player.id || b.name === player.name),
@@ -483,9 +488,10 @@ export function applyBall(
       break;
     case 'wicket':
       runsBat = rawRuns;
-      chargedRuns = rawRuns;
-      consumesBall = wicketKind !== 'retired_hurt';
+      // Runs completed before a run-out or retirement are not charged to the bowler.
       creditedWickets = wicketKind && BOWLER_WICKETS.includes(wicketKind) ? 1 : 0;
+      chargedRuns = creditedWickets ? rawRuns : 0;
+      consumesBall = wicketKind !== 'retired_hurt';
       label = rawRuns > 0 ? `${WICKET_LABELS[wicketKind!]}+${rawRuns}` : WICKET_LABELS[wicketKind!];
       break;
   }
@@ -529,6 +535,16 @@ export function applyBall(
     ) ?? { playerId: current.playerId, name: current.name };
     const replacement = ensurePlayer(input.newBatter, next.battingTeamId, roster, addedPlayers);
     if (!replacement) throw new Error('Select a replacement batter.');
+    const previousFigures = [next.striker, next.nonStriker, ...next.battingCard]
+      .find(b => b && (b.playerId === replacement.playerId || b.name === replacement.name));
+    const returningFromHurt = previousFigures?.out === 'retired hurt';
+    if (next.battingCard.some(b => b.out && b.out !== 'retired hurt'
+      && (b.playerId === replacement.playerId || b.name === replacement.name))) {
+      throw new Error('That batter is already out and cannot bat again.');
+    }
+    if ([next.striker?.playerId, next.nonStriker?.playerId].includes(replacement.playerId)) {
+      throw new Error('That batter is already at the crease.');
+    }
     // The striker faces the ball even when the non-striker is run out.
     if (next.striker) {
       if (runsBat > 0) {
@@ -545,13 +561,23 @@ export function applyBall(
       ? WICKET_WORDS[wicketKind]
       : `${WICKET_WORDS[wicketKind]}${creditedWickets && next.bowler ? ` ${next.bowler.name}` : ''}`;
     next.battingCard = upsertBatter(next.battingCard, { ...outStats, out: outText }, true);
-    next.battingCard = upsertBatter(next.battingCard, batterStats(replacement), true);
+    const incoming = returningFromHurt
+      ? { ...previousFigures!, out: undefined }
+      : batterStats(replacement);
+    delete incoming.out;
+    if (returningFromHurt && incoming.playerId !== replacement.playerId) {
+      incoming.playerId = replacement.playerId;
+      incoming.name = replacement.name;
+    }
+    next.battingCard = upsertBatter(next.battingCard, incoming, true);
 
     if (wicketKind !== 'retired_hurt') next.wickets += 1;
     if (input.crossed ?? (runsBat % 2 === 1)) swap(next);
-    if (next.striker?.playerId === outPick.playerId) next.striker = batterStats(replacement);
-    else if (next.nonStriker?.playerId === outPick.playerId) next.nonStriker = batterStats(replacement);
-    else next.striker = batterStats(replacement);
+    const incomingCrease: BatterStats = { ...incoming };
+    delete incomingCrease.out;
+    if (next.striker?.playerId === outPick.playerId) next.striker = incomingCrease;
+    else if (next.nonStriker?.playerId === outPick.playerId) next.nonStriker = incomingCrease;
+    else next.striker = incomingCrease;
 
     wicketInfo = {
       isWicket: wicketKind !== 'retired_hurt',

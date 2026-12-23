@@ -18,7 +18,9 @@ export function StatusPill({ status }: { status: MatchStatus }) {
 export function BallChip({ value }: { value: string }) {
   const v = value.toUpperCase().trim();
   const isBoundary = v === '4' || v === '6';
-  const isWicket = v === 'W' || v === 'RO' || v === 'RH' || v === 'RET' || v === 'HW' || v === 'ST' || v === 'LBW' || /^(W|RO|RH|RET|HW|ST|LBW)\+/.test(v);
+  // Wicket labels include B (bowled), C (caught), RO, LBW, ST, HW, RH, Ret, W
+  // with optional "+runs" for runs completed on the wicket ball.
+  const isWicket = /^(W|B|C|RO|RH|RET|HW|ST|LBW)(\+|$)/.test(v);
   const isExtra = v.startsWith('WD') || v.startsWith('NB') || /^B\d/.test(v) || /^LB\d/.test(v);
   const cls = isWicket ? 'ball wicket' : isBoundary ? `ball ${v === '6' ? 'six' : 'four'}` : isExtra ? 'ball extra' : 'ball';
   return <span className={cls}>{value}</span>;

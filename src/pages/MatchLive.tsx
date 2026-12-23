@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore, withTournamentPath } from '../lib/store';
-import { effectiveOvers } from '../lib/scoring';
-import { displayBattingCard, displayBowlingCard } from '../lib/scorecard';
+import { effectiveOvers, effectiveTarget } from '../lib/scoring';
+import { displayBattingCard, displayBowlingCard, displayCrease, displayOverBalls } from '../lib/scorecard';
 import { BallChip, StatusPill, TeamCrest, copyText, formatTime, oversText, shareWhatsApp } from '../components/ScoreBits';
 import { Icon } from '../components/Icon';
 
@@ -34,12 +34,17 @@ export function MatchLive() {
   const legalBalls = state ? state.oversCompleted * 6 + state.ballsInOver : 0;
   const ballsLeft = Math.max(0, oversLimit * 6 - legalBalls);
   const runRate = state && legalBalls > 0 ? state.score / (legalBalls / 6) : 0;
-  const needed = state?.target ? Math.max(0, state.target - state.score) : 0;
-  const reqRate = state?.target && ballsLeft > 0 ? needed / (ballsLeft / 6) : 0;
+  const target = state && (state.innings === 2 || match.status === 'innings_break') ? effectiveTarget(state) : undefined;
+  const chaseLive = match.status === 'live' && state?.innings === 2 && Boolean(target);
+  const needed = chaseLive && target ? Math.max(0, target - state!.score) : 0;
+  const reqRate = chaseLive && target && ballsLeft > 0 ? needed / (ballsLeft / 6) : 0;
   const finished = ['completed', 'abandoned', 'no_result'].includes(match.status);
   const resultText = state ? (lang === 'te' && state.resultTextTe ? state.resultTextTe : state.resultTextEn) : undefined;
   const battingRows = state ? displayBattingCard(state) : [];
   const bowlingRows = state ? displayBowlingCard(state) : [];
+  const crease = state ? displayCrease(state) : {};
+  const overBalls = state ? displayOverBalls(state) : [];
+  const recentBalls = state ? (state.ballEvents ?? []).filter(b => b.innings === state.innings).slice(-12) : [];
 
   const matchUrl = `${window.location.origin}${withTournamentPath(`/m/${match.id}`, slug)}`;
   const shareText = state
@@ -80,15 +85,15 @@ export function MatchLive() {
           <>
             <div className="crease-strip" aria-label={`${t('batsman')} / ${t('bowler')}`}>
               <div className="crease-player">
-                <strong>{state.striker?.name ?? '—'} <span className="mono">{state.striker ? `${state.striker.runs}(${state.striker.balls})*` : ''}</span></strong>
+                <strong>{crease.striker?.name ?? '—'} <span className="mono">{crease.striker ? `${crease.striker.runs}(${crease.striker.balls})*` : ''}</span></strong>
                 <span className="eyebrow">{t('striker')}</span>
               </div>
               <div className="crease-player">
-                <strong>{state.nonStriker?.name ?? '—'} <span className="mono">{state.nonStriker ? `${state.nonStriker.runs}(${state.nonStriker.balls})` : ''}</span></strong>
+                <strong>{crease.nonStriker?.name ?? '—'} <span className="mono">{crease.nonStriker ? `${crease.nonStriker.runs}(${crease.nonStriker.balls})` : ''}</span></strong>
                 <span className="eyebrow">{t('nonStriker')}</span>
               </div>
               <div className="crease-player">
-                <strong>{state.bowler?.name ?? '—'} <span className="mono">{state.bowler ? `${state.bowler.overs}.${state.bowler.balls}-${state.bowler.runs}-${state.bowler.wickets}` : ''}</span></strong>
+                <strong>{crease.bowler?.name ?? '—'} <span className="mono">{crease.bowler ? `${crease.bowler.overs}.${crease.bowler.balls}-${crease.bowler.runs}-${crease.bowler.wickets}` : ''}</span></strong>
                 <span className="eyebrow">{t('bowler')}</span>
               </div>
             </div>
@@ -115,13 +120,13 @@ export function MatchLive() {
 
             {finished && resultText ? (
               <div className="notice"><strong>{resultText}</strong></div>
-            ) : state.innings === 2 && state.target ? (
+            ) : chaseLive && target ? (
               <div className="notice"><strong>{t('need')} {needed} {t('runs')}</strong> · {t('reqRate')} {reqRate.toFixed(2)}</div>
             ) : null}
 
             <div className="stat-strip" style={{ margin: '2px 0' }}>
               <div className="stat"><div className="stat-val">{runRate.toFixed(2)}</div><div className="stat-label">{t('runRate')}</div></div>
-              <div className="stat"><div className="stat-val">{state.target ?? '—'}</div><div className="stat-label">{t('target')}</div></div>
+              <div className="stat"><div className="stat-val">{target ?? '—'}</div><div className="stat-label">{t('target')}</div></div>
               <div className="stat"><div className="stat-val">{ballsLeft}</div><div className="stat-label">{t('balls')}</div></div>
             </div>
 
@@ -131,7 +136,7 @@ export function MatchLive() {
                 {state.lastBallLabel && <span>{t('lastBall')}: {state.lastBallLabel}</span>}
               </div>
               <div className="balls-row">
-                {state.currentOverBalls.length ? state.currentOverBalls.map((ball, i) => <BallChip key={i} value={ball} />) : <span className="tiny">—</span>}
+                {overBalls.length ? overBalls.map((ball, i) => <BallChip key={i} value={ball} />) : <span className="tiny">—</span>}
               </div>
             </div>
 
@@ -155,7 +160,7 @@ export function MatchLive() {
                 <tbody>
                   {battingRows.map(p => (
                     <tr key={p.playerId}>
-                      <td style={{ fontWeight: 700 }}>{p.name}{p.out ? <div className="tiny muted">{p.out}</div> : (state.striker?.playerId === p.playerId ? ' *' : '')}</td>
+                      <td style={{ fontWeight: 700 }}>{p.name}{p.out ? <div className="tiny muted">{p.out}</div> : (crease.striker?.playerId === p.playerId ? ' *' : '')}</td>
                       <td className="num">{p.runs}</td><td className="num">{p.balls}</td><td className="num">{p.fours}</td><td className="num">{p.sixes}</td>
                     </tr>
                   ))}
@@ -183,11 +188,11 @@ export function MatchLive() {
                 </tbody>
               </table>
             </div>
-            {state.ballEvents && state.ballEvents.length > 0 && (
+            {recentBalls.length > 0 && (
               <>
                 <div className="divider" style={{ margin: '4px 0' }} />
                 <div className="small" style={{ fontWeight: 800 }}>{t('recentBalls')}</div>
-                <div className="balls-row">{state.ballEvents.slice(-12).map(b => <BallChip key={b.id} value={b.label} />)}</div>
+                <div className="balls-row">{recentBalls.map(b => <BallChip key={b.id} value={b.label} />)}</div>
               </>
             )}
           </section>

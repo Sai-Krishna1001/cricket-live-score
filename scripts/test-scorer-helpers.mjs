@@ -72,13 +72,13 @@ test('scorer lease freshness handles Timestamp, ms and stale claims', () => {
   assert.equal(isLeaseFresh({ claimedAtMs: 'bad' }, now), false);
 });
 
-test('returning bowler keeps cumulative figures while starting a new over at zero balls', () => {
+test('returning bowler keeps cumulative innings figures across spells', () => {
   const state = {
     bowlingCard: [{ playerId: 'p4', name: 'P4', overs: 2, balls: 0, maidens: 1, runs: 18, wickets: 1 }],
     bowler: { playerId: 'p5', name: 'P5', overs: 1, balls: 0, maidens: 0, runs: 9, wickets: 0 },
   };
   const returning = bowlerForNewOver(state, { playerId: 'p4', name: 'P4' });
-  assert.equal(returning.overs, 0);
+  assert.equal(returning.overs, 2);
   assert.equal(returning.balls, 0);
   assert.equal(returning.maidens, 1);
   assert.equal(returning.runs, 18);
