@@ -343,6 +343,65 @@ export function bowlerForNewOver(state: MatchState, pick: Pick): BowlerStats {
     : bowlerStats(pick);
 }
 
+/** Eligible bowlers for the next over, excluding the bowler of the previous over. */
+export function eligibleBowlers(state: MatchState, roster: Player[]) {
+  const excluded = state.previousBowlerId ?? state.bowler?.playerId;
+  return roster
+    .filter(p => p.teamId === state.bowlingTeamId && p.id !== excluded)
+    .map(player => ({
+      player,
+      figures: state.bowlingCard.find(b => b.playerId === player.id || b.name === player.name),
+    }))
+    .sort((a, b) => (a.figures ? oversToBalls(a.figures.overs, a.figures.balls) : 0)
+      - (b.figures ? oversToBalls(b.figures.overs, b.figures.balls) : 0));
+}
+
+/** Eligible incoming batters, excluding the two currently at the crease. */
+export function eligibleBatters(state: MatchState, roster: Player[]) {
+  const atCrease = new Set([state.striker?.playerId, state.nonStriker?.playerId]);
+  return roster
+    .filter(p => p.teamId === state.battingTeamId && !atCrease.has(p.id))
+    .map(player => ({
+      player,
+      stats: state.battingCard.find(b => b.playerId === player.id || b.name === player.name),
+    }));
+}
+
+/** Swap strike while keeping each batter's accumulated figures. */
+export function swapStrike(state: MatchState): MatchState {
+  const next = clone(state);
+  swap(next);
+  return next;
+}
+
+/** Assign the bowler for the next over (or replace one when the previous over ended). */
+export function assignNextBowler(
+  state: MatchState,
+  pick: Pick,
+  roster: Player[],
+  added: Player[] = [],
+): MatchState {
+  const resolved = ensurePlayer(pick, state.bowlingTeamId, roster, added);
+  if (!resolved) throw new Error('Select a bowler from the bowling team.');
+  const excluded = state.previousBowlerId ?? (state.needsBowler ? undefined : state.bowler?.playerId);
+  if (resolved.playerId === excluded) throw new Error('The previous over bowler cannot bowl consecutive overs.');
+  if (!state.needsBowler && state.bowler?.playerId === resolved.playerId) {
+    throw new Error('That bowler is already bowling this over.');
+  }
+  const bowler = bowlerForNewOver(state, resolved);
+  const next = clone(state);
+  next.bowler = bowler;
+  next.bowlingCard = upsertBowler(next.bowlingCard, bowler);
+  next.needsBowler = false;
+  if (!next.previousBowlerId) next.previousBowlerId = state.bowler?.playerId;
+  next.lastUpdatedAt = new Date().toISOString();
+  return next;
+}
+
+/**
+ * At the end of an over, only an explicitly chosen bowler replaces the outgoing one.
+ * Otherwise scoring pauses with needsBowler so the scorer can choose a fresh bowler.
+ */
 function chooseNextBowler(
   state: MatchState,
   roster: Player[],
@@ -354,15 +413,7 @@ function chooseNextBowler(
   if (resolved && resolved.playerId !== previousBowlerId) {
     return { bowler: bowlerForNewOver(state, resolved), needsBowler: false, previousBowlerId };
   }
-  const fallback = roster.find(p => p.teamId === state.bowlingTeamId && p.id !== previousBowlerId);
-  if (fallback) {
-    return {
-      bowler: bowlerForNewOver(state, { playerId: fallback.id, name: fallback.name }),
-      needsBowler: false,
-      previousBowlerId,
-    };
-  }
-  return { bowler: state.bowler ? { ...state.bowler, overs: 0, balls: 0 } : undefined, needsBowler: true, previousBowlerId };
+  return { bowler: undefined, needsBowler: true, previousBowlerId };
 }
 
 /** Apply one scoring event. Pure: returns a new state and keeps an event + audit trail. */

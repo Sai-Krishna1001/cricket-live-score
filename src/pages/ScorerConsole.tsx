@@ -9,21 +9,30 @@ import { hasFirebase } from '../lib/firebase';
 import type { Match, MatchState, Player, WicketKind } from '../lib/types';
 import {
   applyBall,
-  bowlerForNewOver,
+  assignNextBowler as assignBowlerState,
   effectiveOvers,
   effectiveTarget,
+  eligibleBatters,
+  eligibleBowlers,
   finishInnings,
   initialisePlayer,
+  swapStrike,
   WICKET_OPTIONS,
   type BallInput,
   type Pick as PlayerPick,
 } from '../lib/scoring';
 import { BallChip, oversText } from '../components/ScoreBits';
+import { PlayerPicker, NEW_PLAYER, type PlayerOption } from '../components/PlayerPicker';
 
 type Snapshot = { state: MatchState; match: Match; players: Player[] };
 type Notice = { text: string; ok: boolean };
-const NEW = '__new__';
+type EntryMode = 'runs' | 'extras' | 'wicket';
 const FINISHED = ['completed', 'abandoned', 'no_result'];
+
+function figure(state: MatchState, id: string) {
+  const b = state.bowlingCard.find(x => x.playerId === id);
+  return b ? `${b.overs}.${b.balls}-${b.runs}-${b.wickets}` : undefined;
+}
 
 export function ScorerConsole() {
   const { id } = useParams();
@@ -37,13 +46,7 @@ export function ScorerConsole() {
   const [history, setHistory] = useState<Snapshot[]>([]);
   const [msg, setMsg] = useState<Notice | null>(null);
   const lastLocalAtRef = useRef<string>('');
-  const [secondSetup, setSecondSetup] = useState(false);
-  const [s2Striker, setS2Striker] = useState('');
-  const [s2NonStriker, setS2NonStriker] = useState('');
-  const [s2Bowler, setS2Bowler] = useState('');
-  const [s2NewStriker, setS2NewStriker] = useState('');
-  const [s2NewNonStriker, setS2NewNonStriker] = useState('');
-  const [s2NewBowler, setS2NewBowler] = useState('');
+  const [mode, setMode] = useState<EntryMode>('runs');
   const [nextBatsmanId, setNextBatsmanId] = useState('');
   const [nextBatsmanNew, setNextBatsmanNew] = useState('');
   const [outBatter, setOutBatter] = useState<'striker' | 'non_striker'>('striker');
@@ -52,6 +55,13 @@ export function ScorerConsole() {
   const [wicketKind, setWicketKind] = useState<WicketKind>('out');
   const [wicketRuns, setWicketRuns] = useState(0);
   const [crossed, setCrossed] = useState(false);
+  const [secondSetup, setSecondSetup] = useState(false);
+  const [s2Striker, setS2Striker] = useState('');
+  const [s2NonStriker, setS2NonStriker] = useState('');
+  const [s2Bowler, setS2Bowler] = useState('');
+  const [s2NewStriker, setS2NewStriker] = useState('');
+  const [s2NewNonStriker, setS2NewNonStriker] = useState('');
+  const [s2NewBowler, setS2NewBowler] = useState('');
 
   const authed = Boolean(id && match && hasScorerAccess(slug, match.id, match.scorerPin));
   const finished = Boolean(match && state && (FINISHED.includes(match.status) || FINISHED.includes(state.status)));
@@ -97,6 +107,27 @@ export function ScorerConsole() {
   const ballsRemaining = Math.max(0, oversLimit * 6 - (state.oversCompleted * 6 + state.ballsInOver));
   const runsNeeded = Math.max(0, effectiveTarget(state) - state.score);
   const canScore = state.status === 'live' && match.status === 'live' && !finished && !state.needsBowler && Boolean(state.bowler);
+  const locked = Boolean(lockEligible && !lockOk);
+
+  // Replacement options for the end of the current over and for wickets.
+  const nextOverOptions: PlayerOption[] = eligibleBowlers({ ...state, previousBowlerId: state.bowler?.playerId }, players)
+    .map(({ player, figures }) => ({
+      id: player.id,
+      name: player.name,
+      figures: figures ? `${figures.overs}.${figures.balls}-${figures.runs}-${figures.wickets}` : '0.0-0-0',
+    }));
+  const replacementBowlerOptions: PlayerOption[] = state.needsBowler
+    ? eligibleBowlers(state, players).map(({ player, figures }) => ({
+      id: player.id,
+      name: player.name,
+      figures: figures ? `${figures.overs}.${figures.balls}-${figures.runs}-${figures.wickets}` : '0.0-0-0',
+    }))
+    : [];
+  const incomingBatterOptions: PlayerOption[] = eligibleBatters(state, players).map(({ player, stats }) => ({
+    id: player.id,
+    name: player.name,
+    figures: stats ? `${stats.runs}(${stats.balls})` : undefined,
+  }));
 
   function teamName(teamId?: string) {
     return getTeam(teamId)?.name ?? teamId ?? '';
@@ -112,21 +143,8 @@ export function ScorerConsole() {
     setMsg({ text: label, ok: true });
   }
 
-  function score(input: BallInput) {
-    if (!state || !match || !canScore) return;
-    try {
-      const chosenBowler = resolve(nextBowlerId, nextBowlerNew, state.bowlingTeamId);
-      const outcome = applyBall(match, state, { ...input, newBowler: chosenBowler }, players, teamName);
-      const overFinished = outcome.state.oversCompleted > state.oversCompleted;
-      commit(outcome.state, outcome.label, outcome.matchPatch, outcome.addedPlayers);
-      if (overFinished) { setNextBowlerId(''); setNextBowlerNew(''); }
-    } catch (err) {
-      setMsg({ text: err instanceof Error ? err.message : String(err), ok: false });
-    }
-  }
-
   function resolve(sel: string, typed: string, teamId: string): PlayerPick | undefined {
-    if (sel === NEW) {
+    if (sel === NEW_PLAYER) {
       const name = typed.trim();
       return name ? { playerId: uid('p'), name } : undefined;
     }
@@ -134,18 +152,61 @@ export function ScorerConsole() {
     return p ? { playerId: p.id, name: p.name } : undefined;
   }
 
-  function addRuns(runs: number) {
-    score({ kind: 'run', runs });
+  function resetWicketForm() {
+    setNextBatsmanId(''); setNextBatsmanNew(''); setCrossed(false); setWicketRuns(0); setOutBatter('striker');
   }
 
-  function addExtra(kind: 'wide' | 'noball' | 'bye' | 'legbye', runs: number) {
-    score({ kind, runs });
+  function resetBowlerForm() {
+    setNextBowlerId(''); setNextBowlerNew('');
   }
 
-  function addWicket() {
+  function score(input: BallInput) {
+    if (!state || !match || !canScore) return;
+    try {
+      const chosenBowler = resolve(nextBowlerId, nextBowlerNew, state.bowlingTeamId);
+      const outcome = applyBall(match, state, { ...input, newBowler: chosenBowler }, players, teamName);
+      const overEnded = outcome.state.oversCompleted > state.oversCompleted;
+      commit(outcome.state, outcome.label, outcome.matchPatch, outcome.addedPlayers);
+      if (overEnded) {
+        resetBowlerForm();
+        setMode('runs');
+        const next = outcome.state.bowler?.name;
+        setMsg({
+          text: `${t('overComplete')} · ${next ? `${t('nextBowler')}: ${next} · ` : ''}${t('strikeSwapped')}`,
+          ok: true,
+        });
+      } else if (outcome.state.ballEvents?.at(-1)?.wicket) {
+        setMode('runs');
+      }
+    } catch (err) {
+      setMsg({ text: err instanceof Error ? err.message : String(err), ok: false });
+    }
+  }
+
+  function confirmBowlerReplacement(pickOverride?: PlayerPick) {
+    if (!state || !match || !state.needsBowler || locked) return;
+    const pick = pickOverride ?? resolve(nextBowlerId, nextBowlerNew, state.bowlingTeamId);
+    if (!pick) { setMsg({ text: t('selectPlayer'), ok: false }); return; }
+    const added: Player[] = [];
+    try {
+      const next = assignBowlerState(state, pick, players, added);
+      commit(next, `${t('nextBowler')}: ${next.bowler?.name ?? pick.name}`, {}, added);
+      resetBowlerForm();
+      setMode('runs');
+    } catch (err) {
+      setMsg({ text: err instanceof Error ? err.message : String(err), ok: false });
+    }
+  }
+
+  function confirmWicket() {
     if (!state || !canScore) return;
     const replacement = resolve(nextBatsmanId, nextBatsmanNew, state.battingTeamId);
-    if (!replacement) { setMsg({ text: t('selectPlayer'), ok: false }); return; }
+    if (!replacement
+      || replacement.playerId === state.striker?.playerId
+      || replacement.playerId === state.nonStriker?.playerId) {
+      setMsg({ text: t('selectPlayer'), ok: false });
+      return;
+    }
     const out = outBatter === 'non_striker' ? state.nonStriker : state.striker;
     score({
       kind: 'wicket',
@@ -155,27 +216,11 @@ export function ScorerConsole() {
       outPlayer: out ? { playerId: out.playerId, name: out.name } : undefined,
       newBatter: replacement,
     });
-    setNextBatsmanId(''); setNextBatsmanNew(''); setCrossed(false); setWicketRuns(0); setOutBatter('striker');
-  }
-
-  function assignNextBowler() {
-    if (!state || !match || !state.needsBowler) return;
-    const pick = resolve(nextBowlerId, nextBowlerNew, state.bowlingTeamId);
-    if (!pick || pick.playerId === state.previousBowlerId) { setMsg({ text: t('selectPlayer'), ok: false }); return; }
-    const added: Player[] = [];
-    const bowler = initialisePlayer(pick, state.bowlingTeamId, players, added);
-    if (!bowler) { setMsg({ text: t('selectPlayer'), ok: false }); return; }
-    const next = structuredClone(state);
-    next.bowler = bowlerForNewOver(state, bowler);
-    next.bowlingCard = [...next.bowlingCard.filter(b => b.playerId !== bowler.playerId), next.bowler];
-    next.needsBowler = false;
-    next.previousBowlerId = state.bowler?.playerId ?? state.previousBowlerId;
-    commit(next, `${t('bowler')}: ${bowler.name}`, {}, added);
-    setNextBowlerId(''); setNextBowlerNew('');
+    resetWicketForm();
   }
 
   function undo() {
-    if (!match || !state || !history.length || !canWrite || (lockEligible && !lockOk)) return;
+    if (!match || !state || !history.length || !canWrite || locked) return;
     if (lastLocalAtRef.current && state.lastUpdatedAt !== lastLocalAtRef.current) {
       setMsg({ text: t('undoConflict'), ok: false });
       return;
@@ -201,6 +246,7 @@ export function ScorerConsole() {
       bowlingTeamId: prev.match.bowlingTeamId,
     }, restored, missingPlayers);
     setMsg({ text: t('undo'), ok: true });
+    setMode('runs');
   }
 
   function endInnings() {
@@ -208,6 +254,7 @@ export function ScorerConsole() {
     if (!window.confirm(`${state.innings === 1 ? t('endInnings') : t('endMatch')}?`)) return;
     const outcome = finishInnings(match, state, teamName(state.battingTeamId), teamName(state.bowlingTeamId));
     commit(outcome.state, state.innings === 1 ? t('endInnings') : t('endMatch'), outcome.matchPatch);
+    setMode('runs');
   }
 
   function openSecondSetup() {
@@ -216,7 +263,7 @@ export function ScorerConsole() {
     const defend = players.filter(p => p.teamId === state.battingTeamId);
     setS2Striker(chase[0]?.id || '');
     setS2NonStriker(chase[1]?.id || '');
-    setS2Bowler(defend.find(p => p.id !== state.previousBowlerId)?.id || defend[0]?.id || '');
+    setS2Bowler(defend[0]?.id || '');
     setS2NewStriker(''); setS2NewNonStriker(''); setS2NewBowler('');
     setSecondSetup(true);
   }
@@ -247,6 +294,7 @@ export function ScorerConsole() {
     next.bowlingCard = [];
     next.overRunsConceded = 0;
     next.needsBowler = false;
+    next.previousBowlerId = undefined;
     next.firstInningsScore = state.firstInningsScore ?? state.score;
     // Preserve any admin-revised target; otherwise first innings score + 1.
     next.target = effectiveTarget(state);
@@ -258,22 +306,9 @@ export function ScorerConsole() {
     }, added);
   }
 
-  function secondField(label: string, value: string, setValue: (v: string) => void, typed: string, setTyped: (v: string) => void, roster: Player[]) {
-    return (
-      <div className="field">
-        <label>{label}</label>
-        <select value={value} onChange={e => setValue(e.target.value)}>
-          <option value="">{t('selectPlayer')}</option>
-          {roster.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-          <option value={NEW}>{t('typeNewName')}</option>
-        </select>
-        {value === NEW && <input value={typed} onChange={e => setTyped(e.target.value)} placeholder={t('typeNewName')} />}
-      </div>
-    );
-  }
-
   return (
     <div className="stack scorer-page" style={{ gap: 12 }}>
+      {/* Live scoreboard & ball timeline */}
       <div className="card stack" style={{ gap: 8, padding: 14 }}>
         <div className="between">
           <div className="eyebrow">{t('match')} {match.matchNumber}{match.venue ? ` · ${match.venue}` : ''}</div>
@@ -301,128 +336,81 @@ export function ScorerConsole() {
         <div className="stat-strip" style={{ margin: '4px 0 0' }}>
           <div className="stat"><div className="stat-val small" style={{ fontWeight: 800 }}>{state.striker?.name ?? '—'}*</div><div className="stat-label">{state.striker?.runs ?? 0}({state.striker?.balls ?? 0}) · {t('striker')}</div></div>
           <div className="stat"><div className="stat-val small" style={{ fontWeight: 800 }}>{state.nonStriker?.name ?? '—'}</div><div className="stat-label">{state.nonStriker?.runs ?? 0}({state.nonStriker?.balls ?? 0}) · {t('nonStriker')}</div></div>
-          <div className="stat"><div className="stat-val small" style={{ fontWeight: 800 }}>{state.bowler?.name ?? '—'}</div><div className="stat-label">{state.bowler?.runs ?? 0}-{state.bowler?.wickets ?? 0} · {t('bowler')}</div></div>
+          <div className="stat"><div className="stat-val small" style={{ fontWeight: 800 }}>{state.bowler?.name ?? '—'}</div><div className="stat-label">{state.bowler ? `${state.bowler.overs}.${state.bowler.balls}-${state.bowler.runs}-${state.bowler.wickets}` : t('chooseNextBowler')} · {t('bowler')}</div></div>
         </div>
         <div className="between tiny muted">
-          <button className="btn small btn-ghost" disabled={!canScore || (lockEligible && !lockOk)} onClick={() => {
-            const next = structuredClone(state);
-            const s = next.striker; next.striker = next.nonStriker; next.nonStriker = s;
-            commit(next, t('swapStriker'));
-          }}>⇄ {t('swapStriker')}</button>
+          <button className="btn small btn-ghost" disabled={!canScore || locked} onClick={() => commit(swapStrike(state), t('swapStriker'))}>⇄ {t('swapStriker')}</button>
           <span>{t('extras')}: {state.extras.total}</span>
         </div>
         <div>
-          <div className="tiny muted" style={{ marginBottom: 6 }}>{t('thisOver')}</div>
+          <div className="between tiny muted" style={{ marginBottom: 6 }}>
+            <span>{t('thisOver')}</span>
+            {state.lastBallLabel && <span>{t('lastBall')}: {state.lastBallLabel}</span>}
+          </div>
           <div className="balls-row">{state.currentOverBalls.map((b, i) => <BallChip key={i} value={b} />)}</div>
         </div>
         {finished && <div className="notice small">{state.resultTextEn || t('matchFinished')}</div>}
-        {state.needsBowler && <div className="notice error tiny">{t('needNextBowler')}</div>}
         {msg && <div className={`notice ${msg.ok ? 'success' : 'error'} tiny`}>{msg.text}</div>}
         {syncState === 'error' && <div className="notice error tiny">{syncError} <button className="btn small" onClick={retrySync}>{t('retry')}</button></div>}
       </div>
 
+      {/* End-of-over bowler replacement */}
       {state.status === 'live' && !finished && state.needsBowler && (
-        <div className="card stack">
-          <div className="tiny muted">{t('needNextBowler')}</div>
-          <div className="field">
-            <label>{t('nextBowler')} ({bowling?.name})</label>
-            <select value={nextBowlerId} onChange={e => setNextBowlerId(e.target.value)}>
-              <option value="">{t('selectPlayer')}</option>
-              {players.filter(p => p.teamId === state.bowlingTeamId && p.id !== state.previousBowlerId).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-              <option value={NEW}>{t('typeNewName')}</option>
-            </select>
-            {nextBowlerId === NEW && <input value={nextBowlerNew} onChange={e => setNextBowlerNew(e.target.value)} placeholder={t('typeNewName')} />}
+        <div className="card stack replacement-card">
+          <div>
+            <div className="eyebrow">{t('overComplete')}</div>
+            <h2 className="section-title">{t('chooseNextBowler')}</h2>
+            <div className="tiny muted">
+              {t('outgoingBowler')}: {players.find(p => p.id === state.previousBowlerId)?.name ?? '—'}
+              {figure(state, state.previousBowlerId ?? '') ? ` · ${figure(state, state.previousBowlerId ?? '')}` : ''}
+            </div>
           </div>
-          <button className="btn btn-primary btn-block" onClick={assignNextBowler}>{t('confirmBowler')}</button>
+          <PlayerPicker
+            id="replacement-bowler"
+            label={`${t('nextBowler')} (${bowling?.name ?? ''})`}
+            value={nextBowlerId} typed={nextBowlerNew}
+            onSelect={setNextBowlerId} onTyped={setNextBowlerNew}
+            options={replacementBowlerOptions}
+          />
+          {!replacementBowlerOptions.length && <div className="notice small">{t('noEligibleBowler')} <Link to={withTournamentPath('/admin/setup', slug)} style={{ textDecoration: 'underline' }}>{t('editSetup')}</Link></div>}
+          <div className="toolbar">
+            <button className="btn btn-primary" disabled={locked} onClick={() => confirmBowlerReplacement()}>{t('confirmBowler')}</button>
+            {replacementBowlerOptions.length > 0 && (
+              <button className="btn" disabled={locked} onClick={() => confirmBowlerReplacement({
+                playerId: replacementBowlerOptions[0].id, name: replacementBowlerOptions[0].name,
+              })}>{t('autoPick')} · {replacementBowlerOptions[0].name}</button>
+            )}
+          </div>
         </div>
       )}
 
+      {/* Pre-select the bowler for the upcoming over */}
       {canScore && (
         <details className="card panel">
-          <summary><span>{t('nextBowler')} ({bowling?.name})</span></summary>
+          <summary><span>{t('preselectBowler')} ({bowling?.name})</span></summary>
           <div className="panel-body">
-            <div className="field">
-              <label>{t('nextBowler')}</label>
-              <select value={nextBowlerId} onChange={e => setNextBowlerId(e.target.value)}>
-                <option value="">{t('lineupHint')}</option>
-                {players.filter(p => p.teamId === state.bowlingTeamId && p.id !== state.bowler?.playerId).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                <option value={NEW}>{t('typeNewName')}</option>
-              </select>
-              {nextBowlerId === NEW && <input value={nextBowlerNew} onChange={e => setNextBowlerNew(e.target.value)} placeholder={t('typeNewName')} />}
-            </div>
+            <PlayerPicker
+              id="preselect-bowler"
+              label={t('nextBowler')}
+              value={nextBowlerId} typed={nextBowlerNew}
+              onSelect={setNextBowlerId} onTyped={setNextBowlerNew}
+              options={nextOverOptions}
+              placeholder={t('lineupHint')}
+            />
           </div>
         </details>
       )}
-
-      <details className="card panel">
-        <summary><span>{t('extras')}</span></summary>
-        <div className="panel-body">
-          <div className="grid3">
-            {[0, 1, 2].map(r => (
-              <button key={`wd${r}`} className="score-btn compact extra" disabled={!canScore} onClick={() => addExtra('wide', r)}>{r === 0 ? 'WD' : `WD+${r}`}</button>
-            ))}
-            {[0, 1, 2].map(r => (
-              <button key={`nb${r}`} className="score-btn compact extra" disabled={!canScore} onClick={() => addExtra('noball', r)}>{r === 0 ? 'NB' : `NB+${r}`}</button>
-            ))}
-            {[1, 2, 3].map(r => (
-              <button key={`b${r}`} className="score-btn compact extra" disabled={!canScore} onClick={() => addExtra('bye', r)}>B{r}</button>
-            ))}
-            {[1, 2, 3].map(r => (
-              <button key={`lb${r}`} className="score-btn compact extra" disabled={!canScore} onClick={() => addExtra('legbye', r)}>LB{r}</button>
-            ))}
-          </div>
-        </div>
-      </details>
-
-      <details className="card panel">
-        <summary><span>{t('wicket')}</span></summary>
-        <div className="panel-body">
-          <div className="grid2 form-grid">
-            <div className="field">
-              <label>{t('wicketType')}</label>
-              <select value={wicketKind} onChange={e => setWicketKind(e.target.value as WicketKind)}>
-                {WICKET_OPTIONS.map(o => <option key={o.value} value={o.value}>{lang === 'te' ? o.te : o.en}</option>)}
-              </select>
-            </div>
-            <div className="field">
-              <label>{t('runsCompleted')}</label>
-              <select value={wicketRuns} onChange={e => setWicketRuns(Number(e.target.value))}>
-                {[0, 1, 2, 3].map(r => <option key={r} value={r}>{r}</option>)}
-              </select>
-            </div>
-          </div>
-          <div className="field">
-            <label>{t('outBatter')}</label>
-            <select value={outBatter} onChange={e => setOutBatter(e.target.value as 'striker' | 'non_striker')}>
-              <option value="striker">{state.striker?.name ?? t('striker')} ({t('striker')})</option>
-              <option value="non_striker">{state.nonStriker?.name ?? t('nonStriker')} ({t('nonStriker')})</option>
-            </select>
-          </div>
-          {wicketKind === 'run_out' && (
-            <label className="small row" style={{ gap: 8 }}>
-              <input type="checkbox" checked={crossed} onChange={e => setCrossed(e.target.checked)} /> {t('crossed')}
-            </label>
-          )}
-          <div className="field">
-            <label>{t('newBatsman')} ({batting?.name})</label>
-            <select value={nextBatsmanId} onChange={e => setNextBatsmanId(e.target.value)}>
-              <option value="">{t('selectPlayer')}</option>
-              {players.filter(p => p.teamId === state.battingTeamId && p.id !== state.striker?.playerId && p.id !== state.nonStriker?.playerId).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-              <option value={NEW}>{t('typeNewName')}</option>
-            </select>
-            {nextBatsmanId === NEW && <input value={nextBatsmanNew} onChange={e => setNextBatsmanNew(e.target.value)} placeholder={t('typeNewName')} />}
-          </div>
-          <button className="score-btn wicket" disabled={!canScore} onClick={addWicket}>{t('confirmWicket')}</button>
-        </div>
-      </details>
 
       {secondSetup && (
         <div className="card stack">
           <h2 className="section-title">{t('selectPlayers')}</h2>
           <div className="tiny muted">{teamName(state.bowlingTeamId)} {t('vs')} {teamName(state.battingTeamId)} · {t('target')} {effectiveTarget(state)}</div>
-          {secondField(t('striker'), s2Striker, setS2Striker, s2NewStriker, setS2NewStriker, players.filter(p => p.teamId === state.bowlingTeamId))}
-          {secondField(t('nonStriker'), s2NonStriker, setS2NonStriker, s2NewNonStriker, setS2NewNonStriker, players.filter(p => p.teamId === state.bowlingTeamId))}
-          {secondField(t('openingBowler'), s2Bowler, setS2Bowler, s2NewBowler, setS2NewBowler, players.filter(p => p.teamId === state.battingTeamId))}
+          <PlayerPicker id="s2-striker" label={t('striker')} value={s2Striker} typed={s2NewStriker} onSelect={setS2Striker} onTyped={setS2NewStriker}
+            options={players.filter(p => p.teamId === state.bowlingTeamId).map(p => ({ id: p.id, name: p.name }))} />
+          <PlayerPicker id="s2-nonstriker" label={t('nonStriker')} value={s2NonStriker} typed={s2NewNonStriker} onSelect={setS2NonStriker} onTyped={setS2NewNonStriker}
+            options={players.filter(p => p.teamId === state.bowlingTeamId).map(p => ({ id: p.id, name: p.name }))} />
+          <PlayerPicker id="s2-bowler" label={t('openingBowler')} value={s2Bowler} typed={s2NewBowler} onSelect={setS2Bowler} onTyped={setS2NewBowler}
+            options={players.filter(p => p.teamId === state.battingTeamId).map(p => ({ id: p.id, name: p.name }))} />
           <div className="toolbar">
             <button className="btn btn-primary" onClick={confirmSecond}>{t('confirm')}</button>
             <button className="btn" onClick={() => setSecondSetup(false)}>{t('cancel')}</button>
@@ -440,17 +428,89 @@ export function ScorerConsole() {
         <Link className="btn" to={withTournamentPath(`/m/${match.id}`, slug)}>{t('watchLive')}</Link>
       </div>
 
+      {/* Modern per-ball entry dock */}
       <div className="score-dock">
         <div className="dock-label tiny muted">
-          <span>{t('score')} · {batting?.shortName || batting?.name}</span>
-          <span>{t('thisOver')}: {state.currentOverBalls.length}</span>
+          <span>{t('ballEntry')} · {batting?.shortName || batting?.name}</span>
+          <span>{t('thisOver')}: {state.currentOverBalls.length}/6</span>
         </div>
-        <div className="score-pad">
-          {[0, 1, 2, 3, 4, 5, 6].map(r => (
-            <button key={r} className={`score-btn ${r === 4 || r === 6 ? 'boundary' : 'run'}`} disabled={!canScore} onClick={() => addRuns(r)}>{r}</button>
-          ))}
-          <button className="score-btn undo-btn" disabled={!history.length || !canWrite || (lockEligible && !lockOk)} onClick={undo}>↩ {t('undo')}</button>
+        <div className="mode-bar">
+          <div className="mode-tabs" role="tablist" aria-label={t('ballEntry')}>
+            {(['runs', 'extras', 'wicket'] as EntryMode[]).map(m => (
+              <button key={m} type="button" role="tab" aria-selected={mode === m}
+                className={`mode-tab ${mode === m ? 'active' : ''}`}
+                onClick={() => setMode(m)}>
+                {m === 'runs' ? t('modeRuns') : m === 'extras' ? t('modeExtras') : t('modeWicket')}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="mode-tab undo-tab" disabled={!history.length || !canWrite || locked} onClick={undo}>↩ {t('undo')}</button>
         </div>
+
+        {mode === 'runs' && (
+          <div className="score-pad" role="tabpanel">
+            {[0, 1, 2, 3, 4, 5, 6].map(r => (
+              <button key={r} type="button" className={`score-btn ${r === 4 || r === 6 ? 'boundary' : 'run'}`} disabled={!canScore} onClick={() => score({ kind: 'run', runs: r })}>{r}</button>
+            ))}
+          </div>
+        )}
+
+        {mode === 'extras' && (
+          <div className="grid4 dock-body" role="tabpanel">
+            {[0, 1, 2].map(r => (
+              <button key={`wd${r}`} type="button" className="score-btn compact extra" disabled={!canScore} onClick={() => score({ kind: 'wide', runs: r })}>{r === 0 ? 'WD' : `WD+${r}`}</button>
+            ))}
+            {[0, 1, 2].map(r => (
+              <button key={`nb${r}`} type="button" className="score-btn compact extra" disabled={!canScore} onClick={() => score({ kind: 'noball', runs: r })}>{r === 0 ? 'NB' : `NB+${r}`}</button>
+            ))}
+            {[1, 2, 3].map(r => (
+              <button key={`b${r}`} type="button" className="score-btn compact extra" disabled={!canScore} onClick={() => score({ kind: 'bye', runs: r })}>B{r}</button>
+            ))}
+            {[1, 2, 3].map(r => (
+              <button key={`lb${r}`} type="button" className="score-btn compact extra" disabled={!canScore} onClick={() => score({ kind: 'legbye', runs: r })}>LB{r}</button>
+            ))}
+          </div>
+        )}
+
+        {mode === 'wicket' && (
+          <div className="stack dock-body dock-wicket" role="tabpanel" style={{ gap: 10 }}>
+            <div className="grid2 form-grid">
+              <div className="field">
+                <label htmlFor="wicket-kind">{t('wicketType')}</label>
+                <select id="wicket-kind" value={wicketKind} onChange={e => setWicketKind(e.target.value as WicketKind)}>
+                  {WICKET_OPTIONS.map(o => <option key={o.value} value={o.value}>{lang === 'te' ? o.te : o.en}</option>)}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="wicket-runs">{t('runsCompleted')}</label>
+                <select id="wicket-runs" value={wicketRuns} onChange={e => setWicketRuns(Number(e.target.value))}>
+                  {[0, 1, 2, 3].map(r => <option key={r} value={r}>{r}</option>)}
+                </select>
+              </div>
+            </div>
+            <div className="field">
+              <label htmlFor="out-batter">{t('outBatter')}</label>
+              <select id="out-batter" value={outBatter} onChange={e => setOutBatter(e.target.value as 'striker' | 'non_striker')}>
+                <option value="striker">{state.striker?.name ?? t('striker')} ({t('striker')})</option>
+                <option value="non_striker">{state.nonStriker?.name ?? t('nonStriker')} ({t('nonStriker')})</option>
+              </select>
+            </div>
+            {wicketKind === 'run_out' && (
+              <label className="small row" style={{ gap: 8 }}>
+                <input type="checkbox" checked={crossed} onChange={e => setCrossed(e.target.checked)} /> {t('crossed')}
+              </label>
+            )}
+            <PlayerPicker
+              id="incoming-batter"
+              label={`${t('incomingBatter')} (${batting?.name ?? ''})`}
+              value={nextBatsmanId} typed={nextBatsmanNew}
+              onSelect={setNextBatsmanId} onTyped={setNextBatsmanNew}
+              options={incomingBatterOptions}
+            />
+            {!incomingBatterOptions.length && <div className="notice small">{t('noEligibleBatter')}</div>}
+            <button type="button" className="score-btn wicket btn-block" disabled={!canScore} onClick={confirmWicket}>{t('confirmWicket')}</button>
+          </div>
+        )}
       </div>
     </div>
   );

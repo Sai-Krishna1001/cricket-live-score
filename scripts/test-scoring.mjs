@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { applyBall, effectiveTarget, finishInnings, markManualResult } from '../src/lib/scoring.ts';
+import {
+  applyBall, assignNextBowler, effectiveTarget, eligibleBatters, eligibleBowlers,
+  finishInnings, markManualResult, swapStrike,
+} from '../src/lib/scoring.ts';
 import { calcPoints } from '../src/lib/cricket.ts';
 
 const roster = [
@@ -115,21 +118,29 @@ test('target reached mid-over ends the match immediately', () => {
   assert.equal(out.state.result.winnerTeamId, 'a');
 });
 
-test('same bowler cannot bowl consecutive overs', () => {
+test('over end pauses for an explicit bowler replacement and blocks consecutive overs', () => {
   const state = makeState({
     ballsInOver: 5, overRunsConceded: 6,
     bowler: { playerId: 'p4', name: 'P4', overs: 0, balls: 5, maidens: 0, runs: 6, wickets: 0 },
   });
-  const out = applyBall(makeMatch(), state, { kind: 'run', runs: 1 }, roster, teamName);
-  assert.equal(out.state.oversCompleted, 1);
-  assert.notEqual(out.state.bowler.playerId, 'p4');
-  assert.equal(out.state.bowler.playerId, 'p5');
-  assert.equal(out.state.needsBowler, false);
+  const paused = applyBall(makeMatch(), state, { kind: 'run', runs: 1 }, roster, teamName);
+  assert.equal(paused.state.oversCompleted, 1);
+  assert.equal(paused.state.needsBowler, true);
+  assert.equal(paused.state.previousBowlerId, 'p4');
+  assert.equal(paused.state.bowler, undefined);
+  assert.equal(paused.state.bowlingCard.find((b) => b.playerId === 'p4')?.overs, 1);
 
   const forced = applyBall(makeMatch(), state, {
     kind: 'run', runs: 1, newBowler: { playerId: 'p4', name: 'P4' },
   }, roster, teamName);
-  assert.notEqual(forced.state.bowler.playerId, 'p4');
+  assert.equal(forced.state.needsBowler, true);
+
+  const chosen = applyBall(makeMatch(), state, {
+    kind: 'run', runs: 1, newBowler: { playerId: 'p5', name: 'P5' },
+  }, roster, teamName);
+  assert.equal(chosen.state.needsBowler, false);
+  assert.equal(chosen.state.bowler.playerId, 'p5');
+  assert.equal(chosen.state.previousBowlerId, 'p4');
 });
 
 test('maiden is credited when an over is completed without conceded runs', () => {
@@ -357,6 +368,101 @@ test('manual revision is included in points NRR calculation', () => {
   assert.equal(a.won, 1);
   assert.ok(a.runsFor > 0);
   assert.notEqual(a.nrr, 0);
+});
+
+test('eligibleBowlers excludes the previous over bowler and sorts by least bowling', () => {
+  const state = makeState({
+    previousBowlerId: 'p4',
+    bowlingCard: [
+      { playerId: 'p5', name: 'P5', overs: 2, balls: 0, maidens: 0, runs: 16, wickets: 1 },
+      { playerId: 'p6', name: 'P6', overs: 0, balls: 0, maidens: 0, runs: 0, wickets: 0 },
+    ],
+  });
+  const ids = eligibleBowlers(state, roster).map(x => x.player.id);
+  assert.deepEqual(ids, ['p6', 'p5']);
+});
+
+test('eligibleBatters excludes both batters at the crease and shows prior figures', () => {
+  const state = makeState({
+    battingCard: [{ playerId: 'p3', name: 'P3', runs: 14, balls: 9, fours: 2, sixes: 0 }],
+  });
+  const options = eligibleBatters(state, roster);
+  assert.deepEqual(options.map(x => x.player.id), ['p3']);
+  assert.equal(options[0].stats.runs, 14);
+});
+
+test('swapStrike preserves each batter’s runs and balls', () => {
+  const state = makeState({
+    striker: { playerId: 'p1', name: 'P1', runs: 22, balls: 14, fours: 2, sixes: 1 },
+    nonStriker: { playerId: 'p2', name: 'P2', runs: 7, balls: 5, fours: 1, sixes: 0 },
+  });
+  const next = swapStrike(state);
+  assert.equal(next.striker.playerId, 'p2');
+  assert.equal(next.striker.runs, 7);
+  assert.equal(next.nonStriker.playerId, 'p1');
+  assert.equal(next.nonStriker.runs, 22);
+  assert.equal(next.nonStriker.balls, 14);
+});
+
+test('assignNextBowler replaces the outgoing bowler and blocks consecutive overs', () => {
+  const state = makeState({
+    oversCompleted: 1, ballsInOver: 0, needsBowler: true, previousBowlerId: 'p4',
+    bowlingCard: [{ playerId: 'p4', name: 'P4', overs: 1, balls: 0, maidens: 0, runs: 8, wickets: 0 }],
+    bowler: undefined,
+  });
+  const next = assignNextBowler(state, { playerId: 'p5', name: 'P5' }, roster);
+  assert.equal(next.needsBowler, false);
+  assert.equal(next.bowler.playerId, 'p5');
+  assert.equal(next.previousBowlerId, 'p4');
+  assert.equal(next.bowlingCard.find(b => b.playerId === 'p5').overs, 0);
+  assert.throws(() => assignNextBowler(next, { playerId: 'p5', name: 'P5' }, roster), /already bowling/);
+  assert.throws(() => assignNextBowler(state, { playerId: 'p4', name: 'P4' }, roster), /consecutive overs/);
+
+  const scored = applyBall(makeMatch(), next, { kind: 'run', runs: 1 }, roster, teamName);
+  assert.equal(scored.state.bowler.playerId, 'p5');
+  assert.equal(scored.state.bowler.balls, 1);
+});
+
+test('a full over pauses for bowler replacement and resumes after assignment', () => {
+  let state = makeState({ ballsInOver: 5, bowler: { playerId: 'p4', name: 'P4', overs: 0, balls: 5, maidens: 0, runs: 7, wickets: 0 } });
+  const out = applyBall(makeMatch(), state, { kind: 'run', runs: 1 }, roster, teamName);
+  state = out.state;
+  assert.equal(state.oversCompleted, 1);
+  assert.equal(state.needsBowler, true);
+  assert.equal(state.bowler, undefined);
+  assert.equal(state.bowlingCard.find(b => b.playerId === 'p4')?.overs, 1);
+  assert.throws(() => applyBall(makeMatch(), state, { kind: 'run', runs: 1 }, roster, teamName), /Select the next bowler/);
+
+  state = assignNextBowler(state, { playerId: 'p6', name: 'P6' }, roster);
+  const nextBall = applyBall(makeMatch(), state, { kind: 'run', runs: 2 }, roster, teamName);
+  assert.equal(nextBall.state.oversCompleted, 1);
+  assert.equal(nextBall.state.ballsInOver, 1);
+  assert.equal(nextBall.state.bowler.playerId, 'p6');
+  assert.equal(nextBall.state.bowler.runs, 2);
+});
+
+test('pre-selecting the next bowler applies cleanly at the over end', () => {
+  const state = makeState({
+    ballsInOver: 5, overRunsConceded: 6,
+    bowler: { playerId: 'p4', name: 'P4', overs: 0, balls: 5, maidens: 0, runs: 6, wickets: 0 },
+  });
+  const out = applyBall(makeMatch(), state, {
+    kind: 'run', runs: 1, newBowler: { playerId: 'p6', name: 'P6' },
+  }, roster, teamName);
+  assert.ok(!out.state.needsBowler);
+  assert.equal(out.state.bowler.playerId, 'p6');
+  assert.equal(out.state.bowler.overs, 0);
+  assert.equal(out.state.previousBowlerId, 'p4');
+  assert.equal(out.state.bowlingCard.find(b => b.playerId === 'p4')?.overs, 1);
+});
+
+test('newBowler passed mid-over never replaces the current bowler early', () => {
+  const state = makeState({ ballsInOver: 2 });
+  const out = applyBall(makeMatch(), state, {
+    kind: 'run', runs: 1, newBowler: { playerId: 'p6', name: 'P6' },
+  }, roster, teamName);
+  assert.equal(out.state.bowler.playerId, 'p4');
+  assert.ok(!out.state.needsBowler);
 });
 
 console.log('\nAll scoring checks passed.');
