@@ -114,11 +114,14 @@ function bowlerStats(pick: Pick): BowlerStats {
   return { playerId: pick.playerId, name: pick.name, overs: 0, balls: 0, maidens: 0, runs: 0, wickets: 0 };
 }
 
-function upsertBatter(card: BatterStats[], batter: BatterStats): BatterStats[] {
+function upsertBatter(card: BatterStats[], batter: BatterStats, clearOut = false): BatterStats[] {
   const i = card.findIndex(b => b.playerId === batter.playerId || b.name === batter.name);
-  if (i < 0) return [...card, batter];
+  const out = batter.out ?? (clearOut ? undefined : i >= 0 ? card[i].out : undefined);
+  const row: BatterStats = { ...(i >= 0 ? card[i] : {}), ...batter };
+  if (out) row.out = out; else delete row.out;
+  if (i < 0) return [...card, row];
   const copy = [...card];
-  copy[i] = { ...copy[i], ...batter, out: batter.out ?? copy[i].out };
+  copy[i] = row;
   return copy;
 }
 
@@ -158,9 +161,16 @@ function auditEntry(kind: AuditEntry['kind'], note: string, detail?: string): Au
   return { id: uid('audit'), at: new Date().toISOString(), kind, note, detail };
 }
 
+/** Keep scorecard rows identical to the live crease figures after every ball. */
 function pushCurrentPlayersToCards(next: MatchState) {
-  if (next.striker) next.battingCard = upsertBatter(next.battingCard, { ...next.striker });
-  if (next.nonStriker) next.battingCard = upsertBatter(next.battingCard, { ...next.nonStriker });
+  if (next.striker) {
+    const { out: _out, ...live } = next.striker;
+    next.battingCard = upsertBatter(next.battingCard, live, true);
+  }
+  if (next.nonStriker) {
+    const { out: _out, ...live } = next.nonStriker;
+    next.battingCard = upsertBatter(next.battingCard, live, true);
+  }
   if (next.bowler) next.bowlingCard = upsertBowler(next.bowlingCard, { ...next.bowler });
 }
 
@@ -534,8 +544,8 @@ export function applyBall(
     const outText = wicketKind === 'run_out' || wicketKind === 'retired_hurt' || wicketKind === 'retired_out'
       ? WICKET_WORDS[wicketKind]
       : `${WICKET_WORDS[wicketKind]}${creditedWickets && next.bowler ? ` ${next.bowler.name}` : ''}`;
-    next.battingCard = upsertBatter(next.battingCard, { ...outStats, out: outText });
-    next.battingCard = upsertBatter(next.battingCard, batterStats(replacement));
+    next.battingCard = upsertBatter(next.battingCard, { ...outStats, out: outText }, true);
+    next.battingCard = upsertBatter(next.battingCard, batterStats(replacement), true);
 
     if (wicketKind !== 'retired_hurt') next.wickets += 1;
     if (input.crossed ?? (runsBat % 2 === 1)) swap(next);
@@ -590,6 +600,10 @@ export function applyBall(
     next.currentOverBalls = [];
     next.overRunsConceded = 0;
   }
+
+  // Sync both scorecards with the live crease figures on every ball so viewers see
+  // exact batter/bowler names and stats without waiting for an over or innings to end.
+  pushCurrentPlayersToCards(next);
 
   const oversLimit = effectiveOvers(match, next);
   const target = effectiveTarget(next);

@@ -14,6 +14,8 @@ import { calcPoints } from './cricket';
 import { emptyMatchState } from './scoring';
 import { makePin, slugify, uid } from './id';
 import { friendlyAuthError, useAuth } from './auth';
+import { feedFromDb, isCompletedStatus, isLiveStatus } from './feed';
+import type { FeedDoc } from './feed';
 
 export type DB = {
   tournament: Tournament;
@@ -46,8 +48,21 @@ export type OwnedTournament = {
   oversPerMatch: number;
 };
 
+export type OwnedEvent = {
+  slug: string;
+  name: string;
+  nameTe: string;
+  kind: 'tournament' | 'match';
+  village: string;
+  matches: number;
+  live: number;
+  upcoming: number;
+  completed: number;
+};
+
 type PendingWrite = {
   meta: MetaDoc;
+  feed: FeedDoc;
   statesToSet: Record<string, MatchState>;
   statesToDelete: string[];
 };
@@ -142,8 +157,8 @@ function ownsTournamentDoc(t: Tournament, u: Pick<User, 'uid' | 'email'> | null 
   return (u.email ?? '').toLowerCase() === DEMO_OWNER_EMAIL;
 }
 
-/** Tournaments the signed-in account is allowed to manage (for Create match). */
-export async function listOwnedTournaments(u: Pick<User, 'uid' | 'email'> | null | undefined): Promise<OwnedTournament[]> {
+/** Documents owned by this Auth account (never other accounts' events). */
+async function listOwnerDocs(u: Pick<User, 'uid' | 'email'> | null | undefined): Promise<{ id: string; data: MetaDoc }[]> {
   if (!hasFirebase || !db || !u) return [];
   const col = collection(db, 'tournaments');
   const [byUid, byEmail, demo] = await Promise.all([
@@ -151,19 +166,39 @@ export async function listOwnedTournaments(u: Pick<User, 'uid' | 'email'> | null
     u.email ? getDocs(query(col, where('tournament.ownerEmail', '==', u.email.toLowerCase()))) : Promise.resolve(null),
     u.email?.toLowerCase() === DEMO_OWNER_EMAIL ? getDoc(doc(db, 'tournaments', 'default')) : Promise.resolve(null),
   ]);
-  const found = new Map<string, OwnedTournament>();
-  const add = (id: string, data: MetaDoc) => {
-    found.set(id, {
+  const found = new Map<string, MetaDoc>();
+  byUid.forEach(s => found.set(s.id, s.data() as MetaDoc));
+  byEmail?.forEach(s => found.set(s.id, s.data() as MetaDoc));
+  if (demo?.exists()) found.set('default', demo.data() as MetaDoc);
+  return [...found.entries()].map(([id, data]) => ({ id, data }));
+}
+
+/** Tournaments the signed-in account is allowed to manage (for Create match). */
+export async function listOwnedTournaments(u: Pick<User, 'uid' | 'email'> | null | undefined): Promise<OwnedTournament[]> {
+  return (await listOwnerDocs(u)).map(({ id, data }) => ({
+    slug: id,
+    name: data.tournament?.nameEn || id,
+    teams: data.teams ?? [],
+    oversPerMatch: data.tournament?.oversPerMatch ?? 10,
+  })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Every tournament and individual match created by this account, with live/upcoming/completed counts. */
+export async function listMyEvents(u: Pick<User, 'uid' | 'email'> | null | undefined): Promise<OwnedEvent[]> {
+  return (await listOwnerDocs(u)).map(({ id, data }): OwnedEvent => {
+    const ms = data.matches ?? [];
+    return {
       slug: id,
       name: data.tournament?.nameEn || id,
-      teams: data.teams ?? [],
-      oversPerMatch: data.tournament?.oversPerMatch ?? 10,
-    });
-  };
-  byUid.forEach(s => add(s.id, s.data() as MetaDoc));
-  byEmail?.forEach(s => add(s.id, s.data() as MetaDoc));
-  if (demo?.exists()) add('default', demo.data() as MetaDoc);
-  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+      nameTe: data.tournament?.nameTe || data.tournament?.nameEn || id,
+      kind: data.tournament?.kind === 'match' ? 'match' : 'tournament',
+      village: data.tournament?.village || '',
+      matches: ms.length,
+      live: ms.filter(m => isLiveStatus(m.status)).length,
+      upcoming: ms.filter(m => m.status === 'upcoming').length,
+      completed: ms.filter(m => isCompletedStatus(m.status)).length,
+    };
+  }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function toMeta(dbData: DB): MetaDoc {
@@ -192,7 +227,15 @@ function toMeta(dbData: DB): MetaDoc {
 }
 
 function combineDb(meta: MetaDoc | null, states: Record<string, MatchState>): DB {
-  const merged = { ...statesFromMeta(meta), ...states };
+  const fromMeta = statesFromMeta(meta);
+  const merged: Record<string, MatchState> = { ...fromMeta };
+  for (const [id, detailed] of Object.entries(states)) {
+    // Detailed states/{matchId} are authoritative; fill only missing keys from the
+    // throttled meta summary so partial/legacy docs never lose batter or bowler names.
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(detailed ?? {})) if (v !== undefined) clean[k] = v;
+    merged[id] = { ...(fromMeta[id] ?? {}), ...clean } as MatchState;
+  }
   const teams = meta?.teams ?? [];
   const players = meta?.players ?? [];
   const matches = meta?.matches ?? [];
@@ -253,6 +296,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [syncState, setSyncState] = useState<'ok' | 'saving' | 'error'>(hasFirebase ? 'saving' : 'ok');
   const [syncError, setSyncError] = useState('');
   const [analytics, setAnalytics] = useState<{ views: number; popular: Record<string, number> } | null>(null);
+  const [flushTick, setFlushTick] = useState(0);
 
   const pendingRef = useRef<PendingWrite | null>(null);
   const timerRef = useRef<number | null>(null);
@@ -293,6 +337,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const id = docIdRef.current;
     const batch = writeBatch(db);
     batch.set(doc(db, 'tournaments', id), { ...pending.meta, updatedAt: serverTimestamp() }, { merge: true });
+    batch.set(doc(db, 'feed', id), { ...pending.feed, updatedAt: serverTimestamp() }, { merge: true });
     for (const [matchId, state] of Object.entries(pending.statesToSet)) {
       batch.set(doc(db, 'tournaments', id, 'states', matchId), state, { merge: true });
     }
@@ -305,6 +350,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       await batch.commit();
       for (const [matchId, state] of Object.entries(pending.statesToSet)) lastSentRef.current[matchId] = JSON.stringify(state);
       for (const matchId of pending.statesToDelete) delete lastSentRef.current[matchId];
+      setFlushTick(v => v + 1);
       setSyncState('ok');
       setSyncError('');
     } catch (err) {
@@ -332,7 +378,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setMeta(toMeta(seeded));
           setDbState(seeded);
           if (getAuth(app!).currentUser?.email?.toLowerCase() === DEMO_OWNER_EMAIL) {
-            void setDoc(ref, { ...toMeta(seeded), updatedAt: serverTimestamp() }, { merge: true }).catch((err: unknown) => {
+            void (async () => {
+              await setDoc(ref, { ...toMeta(seeded), updatedAt: serverTimestamp() }, { merge: true });
+              await setDoc(doc(db!, 'feed', 'default'), { ...feedFromDb(seeded), updatedAt: serverTimestamp() }, { merge: true });
+            })().catch((err: unknown) => {
               setSyncState('error');
               setSyncError(err instanceof Error ? err.message : String(err));
             });
@@ -389,8 +438,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (hasFirebase && !meta) return;
+    // Don't clobber optimistic local writes that haven't been flushed yet.
+    if (pendingRef.current) return;
     setDbState(combineDb(meta, states));
-  }, [meta, states]);
+  }, [meta, states, flushTick]);
 
   // Aggregate-only view analytics (one small document per tournament).
   useEffect(() => {
@@ -458,6 +509,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const prev = pendingRef.current;
     pendingRef.current = {
       meta: nextMeta,
+      feed: feedFromDb({ ...withPoints, tournament: { ...withPoints.tournament, slug } }),
       statesToSet: { ...(prev?.statesToSet || {}), ...statesToSet },
       statesToDelete: [...new Set([...(prev?.statesToDelete || []), ...statesToDelete])],
     };
@@ -489,6 +541,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const existing = await getDoc(doc(db, 'tournaments', nextSlug));
         if (existing.exists()) throw new Error(`Link "${nextSlug}" is already taken. Try a different link name.`);
         await setDoc(doc(db, 'tournaments', nextSlug), { ...toMeta(fresh), updatedAt: serverTimestamp() }, { merge: true });
+        await setDoc(doc(db, 'feed', nextSlug), { ...feedFromDb(fresh), updatedAt: serverTimestamp() }, { merge: true });
       } catch (e) {
         throw new Error(friendlyAuthError(e));
       }
@@ -557,6 +610,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         // Parent must be committed before writing its state subcollection (rules read the parent).
         await setDoc(ref, { ...toMeta(next), updatedAt: serverTimestamp() }, { merge: true });
         await setDoc(doc(ref, 'states', match.id), next.states[match.id], { merge: true });
+        await setDoc(doc(db, 'feed', nextSlug), { ...feedFromDb(next), updatedAt: serverTimestamp() }, { merge: true });
       } catch (e) {
         throw new Error(friendlyAuthError(e));
       }
@@ -598,7 +652,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             scorerPin: input.scorerPin,
             venue: input.venue,
           };
-          tx.update(ref, { matches: [...(data.matches ?? []), nextMatch], updatedAt: serverTimestamp() });
+          const allMatches = [...(data.matches ?? []), nextMatch];
+          tx.update(ref, { matches: allMatches, updatedAt: serverTimestamp() });
+          tx.set(doc(db!, 'feed', s), { ...feedFromDb(combineDb({ ...data, matches: allMatches }, {})), updatedAt: serverTimestamp() }, { merge: true });
           return nextMatch;
         });
         return { slug: s, matchId: match.id };
@@ -693,6 +749,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           for (const [id, state] of Object.entries(next.states)) {
             await setDoc(doc(db, 'tournaments', nextSlug, 'states', id), state, { merge: true });
           }
+          await setDoc(doc(db, 'feed', nextSlug), { ...feedFromDb(next), updatedAt: serverTimestamp() }, { merge: true });
           // Clean up the old link once the new one is live (Firestore does not cascade subcollections).
           if (docId !== 'default' && dbState.tournament.ownerUid) {
             try {
@@ -700,6 +757,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               const cleanup = writeBatch(db);
               oldStates.forEach(s => cleanup.delete(s.ref));
               cleanup.delete(doc(db, 'tournaments', docId));
+              cleanup.delete(doc(db, 'feed', docId));
               await cleanup.commit();
             } catch { /* new link is already saved; old cleanup is best effort */ }
           }

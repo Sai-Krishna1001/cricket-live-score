@@ -1,5 +1,5 @@
 import { initializeApp, getApps } from 'firebase/app';
-import { getFirestore, initializeFirestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, memoryLocalCache } from 'firebase/firestore';
 
 const config = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -16,10 +16,12 @@ export const app = hasFirebase ? (getApps()[0] ?? initializeApp(config)) : null;
 
 // Optional fields (ownerUid, resultTextTe, target, ...) are undefined on new docs.
 // Ignore them so Firestore writes never fail with "Unsupported field value: undefined".
+// Memory-only cache prevents stale demo/old-game data from ever flashing before the
+// live server snapshot loads on share links; in-tab offline writes are still queued.
 function connectFirestore() {
   if (!app) return null;
   try {
-    return initializeFirestore(app, { ignoreUndefinedProperties: true });
+    return initializeFirestore(app, { ignoreUndefinedProperties: true, localCache: memoryLocalCache() });
   } catch {
     return getFirestore(app);
   }

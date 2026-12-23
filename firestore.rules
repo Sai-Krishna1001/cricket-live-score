@@ -128,6 +128,18 @@ service cloud.firestore {
       }
     }
 
+    // Lightweight public projection for the all-matches home feed.
+    // Only an event's owner or admin-invited scorer may publish it; no PINs or private data.
+    match /feed/{slug} {
+      allow read: if true;
+      allow create, update: if canManage(slug) &&
+        request.resource.data.keys().hasOnly(['slug', 'nameEn', 'nameTe', 'kind', 'village', 'matches', 'updatedAt']) &&
+        request.resource.data.slug == slug &&
+        request.resource.data.matches is list &&
+        request.resource.data.matches.size() <= 100;
+      allow delete: if canAdmin(slug);
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

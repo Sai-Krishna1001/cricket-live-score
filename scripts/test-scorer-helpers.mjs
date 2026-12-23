@@ -5,6 +5,7 @@ import { clearFailures, lockSeconds, recordFailure } from '../src/lib/rateLimit.
 import { isLeaseFresh, STALE_MS } from '../src/lib/scoringLease.ts';
 import { bowlerForNewOver } from '../src/lib/scoring.ts';
 import { statesFromMeta } from '../src/lib/metaState.ts';
+import { feedFromDb, isCompletedStatus, isLiveStatus, normalizeFeed } from '../src/lib/feed.ts';
 
 function memoryStorage() {
   const map = new Map();
@@ -100,17 +101,40 @@ test('Firestore rules give scorer/admin writes only to owner-invited accounts', 
 
 test('viewer header never exposes scorer or admin links without authorization', () => {
   const layout = readFileSync(new URL('../src/components/Layout.tsx', import.meta.url), 'utf8');
-  assert.match(layout, /\{isAdmin && <Link className="btn small" to=\{admin\}>/);
-  assert.match(layout, /\{canWrite && <Link to=\{scorer\} className/);
+  assert.match(layout, /\{!globalPage && isAdmin && <Link className="btn small" to=\{admin\}>/);
+  assert.match(layout, /\{!globalPage && canWrite && <Link to=\{scorer\} className/);
   const privilegedLinks = layout.split('\n').filter(line => /to=\{scorer\}|to=\{admin\}/.test(line));
   assert.ok(privilegedLinks.length >= 2);
-  assert.ok(privilegedLinks.every(line => /\{(canWrite|isAdmin) &&/.test(line)), 'every scorer/admin link must be guarded');
+  assert.ok(privilegedLinks.every(line => /isAdmin &&|canWrite &&/.test(line)), 'every scorer/admin link must be guarded');
 });
 
 test('viewer routes only render read-only match and tournament pages', () => {
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
-  const viewRoutes = ['<Route path="/" element={<Home />}', '<Route path="/m/:id" element={<MatchLive />}', '<Route path="/t/:slug/m/:id" element={<MatchLive />}'];
+  const viewRoutes = [
+    '<Route path="/" element={<AllMatches />}',
+    '<Route path="/t/:slug" element={<Home />}',
+    '<Route path="/m/:id" element={<MatchLive />}',
+    '<Route path="/t/:slug/m/:id" element={<MatchLive />}',
+  ];
   for (const r of viewRoutes) assert.ok(app.includes(r), `missing viewer route ${r}`);
+});
+
+test('global all-matches feed is public and owner-scoped updates cannot touch other accounts', () => {
+  const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
+  const feed = readFileSync(new URL('../src/pages/AllMatches.tsx', import.meta.url), 'utf8');
+  const mine = readFileSync(new URL('../src/pages/MyEvents.tsx', import.meta.url), 'utf8');
+  const store = readFileSync(new URL('../src/lib/store.tsx', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+
+  assert.match(rules, /match \/feed\/\{slug\} \{\s*allow read: if true;\s*allow create, update: if canManage\(slug\)/);
+  assert.match(rules, /allow create, update: if canManage\(slug\) &&\s*request\.resource\.data\.keys\(\)\.hasOnly\(\['slug', 'nameEn', 'nameTe', 'kind', 'village', 'matches', 'updatedAt'\]\)/);
+  assert.ok(feed.includes("onSnapshot(collection(db, 'feed')"), 'home must subscribe to the public feed collection');
+  assert.ok(feed.includes('isLiveStatus(e.match.status)') && feed.includes('isCompletedStatus(e.match.status)'));
+  assert.ok(app.includes('<Route path="/mine" element={<RequireSignIn><MyEvents /></RequireSignIn>}'));
+  assert.ok(mine.includes('listMyEvents(user)'), 'my events must list only the signed-in account’s events');
+  assert.ok(store.includes("where('tournament.ownerUid', '==', u.uid)"));
+  assert.ok(store.includes("batch.set(doc(db, 'feed', id)"), 'writes must publish to the lightweight feed');
+  assert.ok(!feed.includes('pin') && !feed.includes('scorerInvites'), 'public feed must not include PINs');
 });
 
 test('sign-in is a separate page and creation requires sign-in in the UI and Firestore rules', () => {
@@ -156,6 +180,50 @@ test('results-derived display states are render-safe before full state arrives',
   assert.deepEqual(s.currentOverBalls, []);
   assert.equal(typeof s.lastUpdatedAt, 'string');
   assert.equal(statesFromMeta(null).m3, undefined);
+});
+
+test('public feed projection carries scores and results without PINs or players', () => {
+  const doc = feedFromDb({
+    tournament: { id: 't1', slug: 'cup-2026', nameEn: 'Cup 2026', nameTe: 'కప్ 2026', kind: 'match', village: '', startDate: '', endDate: '', oversPerMatch: 10, pointsWin: 2, pointsTie: 1, pointsLoss: 0, adminPin: '9999', createdAt: '' },
+    teams: [
+      { id: 'a', name: 'Alpha XI', shortName: 'ALP', color: '#047857' },
+      { id: 'b', name: 'Beta XI', shortName: 'BET', color: '#F59E0B' },
+    ],
+    players: [],
+    matches: [
+      { id: 'm1', matchNumber: 1, teamAId: 'a', teamBId: 'b', scheduledAt: '2026-12-24T10:00:00.000Z', status: 'live', scorerPin: '4321', venue: 'Ground 1', oversLimit: 10 },
+      { id: 'm2', matchNumber: 2, teamAId: 'a', teamBId: 'b', scheduledAt: '2026-12-25T10:00:00.000Z', status: 'upcoming', scorerPin: '4321', venue: '', oversLimit: 10 },
+      { id: 'm3', matchNumber: 3, teamAId: 'a', teamBId: 'b', scheduledAt: '2026-12-26T10:00:00.000Z', status: 'completed', scorerPin: '4321', venue: '', oversLimit: 10 },
+    ],
+    states: {
+      m1: { matchId: 'm1', status: 'live', score: 45, wickets: 2, oversCompleted: 5, ballsInOver: 1, battingTeamId: 'a', bowlingTeamId: 'b', target: 93, currentOverBalls: [], extras: { wides: 0, noballs: 0, byes: 0, legbyes: 0, total: 0 }, battingCard: [], bowlingCard: [], lastUpdatedAt: '2026-12-24T10:30:00.000Z' },
+      m3: { matchId: 'm3', status: 'completed', score: 92, wickets: 2, oversCompleted: 10, ballsInOver: 0, battingTeamId: 'a', bowlingTeamId: 'b', resultTextEn: 'ALP won by 3 runs', currentOverBalls: [], extras: { wides: 0, noballs: 0, byes: 0, legbyes: 0, total: 0 }, battingCard: [], bowlingCard: [], lastUpdatedAt: '2026-12-26T11:30:00.000Z' },
+    },
+    points: [],
+  });
+  assert.equal(doc.slug, 'cup-2026');
+  assert.equal(doc.kind, 'match');
+  assert.equal(doc.matches.length, 3);
+  assert.ok(doc.matches.filter(m => isLiveStatus(m.status)).some(m => m.score === 45 && m.battingTeamName === 'Alpha XI'));
+  assert.equal(doc.matches.filter(m => m.status === 'upcoming').length, 1);
+  assert.ok(doc.matches.filter(m => isCompletedStatus(m.status)).some(m => m.resultTextEn === 'ALP won by 3 runs'));
+  assert.ok(!JSON.stringify(doc).includes('4321') && !JSON.stringify(doc).includes('9999'));
+  assert.equal(normalizeFeed({ slug: 'x' }).matches.length, 0);
+  assert.equal(normalizeFeed(null), null);
+});
+
+test('viewer scoreboard clearly labels both batters and the bowler, with accurate scorecards', () => {
+  const matchLive = readFileSync(new URL('../src/pages/MatchLive.tsx', import.meta.url), 'utf8');
+  const scorecard = readFileSync(new URL('../src/lib/scorecard.ts', import.meta.url), 'utf8');
+  const scoring = readFileSync(new URL('../src/lib/scoring.ts', import.meta.url), 'utf8');
+  const firebase = readFileSync(new URL('../src/lib/firebase.ts', import.meta.url), 'utf8');
+  assert.match(matchLive, /\{t\('striker'\)\} · \{t\('batsman'\)\}/);
+  assert.match(matchLive, /\{t\('nonStriker'\)\} · \{t\('batsman'\)\}/);
+  assert.match(matchLive, /\{t\('bowler'\)\}/);
+  assert.ok(matchLive.includes('displayBattingCard(state)') && matchLive.includes('displayBowlingCard(state)'));
+  assert.ok(scorecard.includes('live crease figures authoritative'), 'scorecard must prioritise live crease stats');
+  assert.ok(scoring.includes('pushCurrentPlayersToCards(next);'), 'cards must be synced on every ball');
+  assert.ok(firebase.includes('memoryLocalCache()'), 'avoid stale cached demo scores/names');
 });
 
 console.log('\nAll scorer helper and access checks passed.');

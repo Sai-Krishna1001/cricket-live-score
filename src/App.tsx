@@ -3,7 +3,9 @@ import { I18nProvider } from './lib/i18n';
 import { AuthProvider } from './lib/auth';
 import { StoreProvider } from './lib/store';
 import { Layout } from './components/Layout';
+import { AllMatches } from './pages/AllMatches';
 import { Home } from './pages/Home';
+import { MyEvents } from './pages/MyEvents';
 import { MatchLive } from './pages/MatchLive';
 import { ScorerEntry } from './pages/ScorerEntry';
 import { ScorerConsole } from './pages/ScorerConsole';
@@ -21,7 +23,7 @@ function AppRoutes() {
   return (
     <Routes>
       <Route element={<Layout />}>
-        <Route path="/" element={<Home />} />
+        <Route path="/" element={<AllMatches />} />
         <Route path="/m/:id" element={<MatchLive />} />
         <Route path="/score" element={<ScorerEntry />} />
         <Route path="/score/:id" element={<ScorerEntry />} />
@@ -31,11 +33,13 @@ function AppRoutes() {
         <Route path="/admin/dashboard" element={<AdminDashboard />} />
         <Route path="/admin/setup" element={<AdminSetup />} />
         <Route path="/signin" element={<SignInPage />} />
+        <Route path="/mine" element={<RequireSignIn><MyEvents /></RequireSignIn>} />
         <Route path="/new" element={<RequireSignIn><CreateHub /></RequireSignIn>} />
         <Route path="/new/tournament" element={<RequireSignIn><CreateTournament /></RequireSignIn>} />
         <Route path="/new/match" element={<RequireSignIn><CreateMatch /></RequireSignIn>} />
         <Route path="/t/:slug" element={<Home />} />
         <Route path="/t/:slug/signin" element={<SignInPage />} />
+        <Route path="/t/:slug/mine" element={<RequireSignIn><MyEvents /></RequireSignIn>} />
         <Route path="/t/:slug/new" element={<RequireSignIn><CreateHub /></RequireSignIn>} />
         <Route path="/t/:slug/new/tournament" element={<RequireSignIn><CreateTournament /></RequireSignIn>} />
         <Route path="/t/:slug/new/match" element={<RequireSignIn><CreateMatch /></RequireSignIn>} />

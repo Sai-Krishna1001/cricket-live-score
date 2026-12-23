@@ -10,7 +10,7 @@ import { Icon } from '../components/Icon';
 export function AdminEntry() {
   const { t } = useI18n();
   const { tournament, slug, isAdmin } = useStore();
-  const { signIn, signOutUser } = useAuth();
+  const { user, signIn, signOutUser } = useAuth();
   const nav = useNavigate();
   const [pin, setPin] = useState('');
   const [email, setEmail] = useState('');
@@ -19,6 +19,25 @@ export function AdminEntry() {
   const [busy, setBusy] = useState(false);
 
   if (isAdmin) return <Navigate to={withTournamentPath('/admin/dashboard', slug)} replace />;
+
+  // A signed-in account that does not own this event can never manage it.
+  if (hasFirebase && user) {
+    return (
+      <div className="stack" style={{ maxWidth: 460, margin: '0 auto' }}>
+        <div>
+          <div className="eyebrow">{t('admin')}</div>
+          <h1 className="page-title">{t('otherAccountReadOnly')}</h1>
+          <p className="small muted" style={{ margin: '6px 0 0' }}>{user.email}</p>
+        </div>
+        <div className="card stack">
+          <div className="small">{t('myEventsHint')}</div>
+          <Link className="btn btn-primary" to="/mine">{t('myEvents')}</Link>
+          <button className="btn small" onClick={() => void signOutUser()}>{t('signOut')}</button>
+          <Link className="tiny muted" style={{ textAlign: 'center' }} to={withTournamentPath('/', slug)}>← {t('home')}</Link>
+        </div>
+      </div>
+    );
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();

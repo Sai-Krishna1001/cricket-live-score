@@ -465,4 +465,37 @@ test('newBowler passed mid-over never replaces the current bowler early', () => 
   assert.ok(!out.state.needsBowler);
 });
 
+test('batting and bowling cards stay in sync with striker, non-striker and bowler on every ball', () => {
+  let state = makeState();
+  state = applyBall(makeMatch(), state, { kind: 'run', runs: 4 }, roster, teamName).state;
+  let p1 = state.battingCard.find(b => b.playerId === 'p1');
+  assert.equal(p1?.name, 'P1');
+  assert.equal(p1?.runs, 4);
+  assert.equal(p1?.balls, 1);
+  assert.equal(state.battingCard.find(b => b.playerId === 'p2')?.name, 'P2');
+  assert.equal(state.bowlingCard.find(b => b.playerId === 'p4')?.name, 'P4');
+  assert.equal(state.bowlingCard.find(b => b.playerId === 'p4')?.runs, 4);
+  assert.equal(state.bowlingCard.find(b => b.playerId === 'p4')?.balls, 1);
+
+  // Odd run swaps strike; the striker who faced the ball keeps their own runs.
+  state = applyBall(makeMatch(), state, { kind: 'run', runs: 1 }, roster, teamName).state;
+  assert.equal(state.striker.playerId, 'p2');
+  assert.equal(state.nonStriker.playerId, 'p1');
+  assert.equal(state.battingCard.find(b => b.playerId === 'p1')?.runs, 5);
+  assert.equal(state.battingCard.find(b => b.playerId === 'p2')?.runs, 0);
+  assert.equal(state.battingCard.find(b => b.playerId === 'p1')?.out, undefined);
+  assert.equal(state.bowlingCard.find(b => b.playerId === 'p4')?.balls, 2);
+
+  // A wicket marks the dismissed batter out and keeps the incoming batter in the card.
+  state = applyBall(makeMatch(), state, {
+    kind: 'wicket', wicketKind: 'bowled', outPlayer: { playerId: 'p2', name: 'P2' },
+    newBatter: { playerId: 'p3', name: 'P3' },
+  }, roster, teamName).state;
+  assert.equal(state.battingCard.find(b => b.playerId === 'p2')?.out, 'bowled P4');
+  assert.equal(state.battingCard.find(b => b.playerId === 'p3')?.name, 'P3');
+  assert.equal(state.battingCard.find(b => b.playerId === 'p3')?.out, undefined);
+  assert.equal(state.bowlingCard.find(b => b.playerId === 'p4')?.wickets, 1);
+  assert.equal(state.bowler.name, 'P4');
+});
+
 console.log('\nAll scoring checks passed.');

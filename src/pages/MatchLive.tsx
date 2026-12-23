@@ -3,18 +3,28 @@ import { Link, useParams } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore, withTournamentPath } from '../lib/store';
 import { effectiveOvers } from '../lib/scoring';
+import { displayBattingCard, displayBowlingCard } from '../lib/scorecard';
 import { BallChip, StatusPill, TeamCrest, copyText, formatTime, oversText, shareWhatsApp } from '../components/ScoreBits';
 import { Icon } from '../components/Icon';
 
 export function MatchLive() {
   const { id } = useParams();
   const { t, lang } = useI18n();
-  const { getMatch, getState, getTeam, tournament, slug, analytics, recordView } = useStore();
+  const { getMatch, getState, getTeam, tournament, slug, analytics, recordView, ready } = useStore();
   const [copied, setCopied] = useState(false);
   useEffect(() => { if (id) recordView(id); }, [slug, id, recordView]);
   const match = getMatch(id);
   const state = getState(id);
 
+  if (!ready) {
+    return (
+      <div className="stack">
+        <div className="skeleton" style={{ height: 44, width: 160 }} />
+        <div className="skeleton" style={{ height: 260, borderRadius: 24 }} />
+        <div className="skeleton" style={{ height: 140 }} />
+      </div>
+    );
+  }
   if (!match) return <div className="card empty">Match not found. <Link to={withTournamentPath('/', slug)} style={{ textDecoration: 'underline' }}>{t('home')}</Link></div>;
   const a = getTeam(match.teamAId);
   const b = getTeam(match.teamBId);
@@ -28,6 +38,8 @@ export function MatchLive() {
   const reqRate = state?.target && ballsLeft > 0 ? needed / (ballsLeft / 6) : 0;
   const finished = ['completed', 'abandoned', 'no_result'].includes(match.status);
   const resultText = state ? (lang === 'te' && state.resultTextTe ? state.resultTextTe : state.resultTextEn) : undefined;
+  const battingRows = state ? displayBattingCard(state) : [];
+  const bowlingRows = state ? displayBowlingCard(state) : [];
 
   const matchUrl = `${window.location.origin}${withTournamentPath(`/m/${match.id}`, slug)}`;
   const shareText = state
@@ -117,13 +129,20 @@ export function MatchLive() {
               </div>
             </div>
 
-            {(state.striker || state.nonStriker || state.bowler) && (
-              <div className="tiny">
-                {state.striker && <span>{state.striker.name}* {state.striker.runs}({state.striker.balls})</span>}
-                {state.nonStriker && <span> · {state.nonStriker.name} {state.nonStriker.runs}({state.nonStriker.balls})</span>}
-                {state.bowler && <span> · {state.bowler.name} {state.bowler.wickets}-{state.bowler.runs}</span>}
+            <div className="crease-strip" aria-label={`${t('batsman')} / ${t('bowler')}`}>
+              <div className="crease-player">
+                <span className="eyebrow">{t('striker')} · {t('batsman')}</span>
+                <strong>{state.striker?.name ?? '—'} <span className="mono">{state.striker ? `${state.striker.runs}(${state.striker.balls})*` : ''}</span></strong>
               </div>
-            )}
+              <div className="crease-player">
+                <span className="eyebrow">{t('nonStriker')} · {t('batsman')}</span>
+                <strong>{state.nonStriker?.name ?? '—'} <span className="mono">{state.nonStriker ? `${state.nonStriker.runs}(${state.nonStriker.balls})` : ''}</span></strong>
+              </div>
+              <div className="crease-player">
+                <span className="eyebrow">{t('bowler')}</span>
+                <strong>{state.bowler?.name ?? '—'} <span className="mono">{state.bowler ? `${state.bowler.overs}.${state.bowler.balls}-${state.bowler.runs}-${state.bowler.wickets}` : ''}</span></strong>
+              </div>
+            </div>
 
             <div className="between tiny">
               <span>{t('updated')} {new Date(state.lastUpdatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}</span>
@@ -143,18 +162,12 @@ export function MatchLive() {
               <table>
                 <thead><tr><th>{t('batsman')}</th><th className="num">R</th><th className="num">B</th><th className="num">4s</th><th className="num">6s</th></tr></thead>
                 <tbody>
-                  {(state.battingCard || []).map(p => (
+                  {battingRows.map(p => (
                     <tr key={p.playerId}>
                       <td style={{ fontWeight: 700 }}>{p.name}{p.out ? <div className="tiny muted">{p.out}</div> : (state.striker?.playerId === p.playerId ? ' *' : '')}</td>
                       <td className="num">{p.runs}</td><td className="num">{p.balls}</td><td className="num">{p.fours}</td><td className="num">{p.sixes}</td>
                     </tr>
                   ))}
-                  {state.striker && !(state.battingCard || []).some(p => p.playerId === state.striker?.playerId) && (
-                    <tr><td style={{ fontWeight: 700 }}>{state.striker.name} *</td><td className="num">{state.striker.runs}</td><td className="num">{state.striker.balls}</td><td className="num">{state.striker.fours}</td><td className="num">{state.striker.sixes}</td></tr>
-                  )}
-                  {state.nonStriker && !(state.battingCard || []).some(p => p.playerId === state.nonStriker?.playerId) && (
-                    <tr><td style={{ fontWeight: 700 }}>{state.nonStriker.name}</td><td className="num">{state.nonStriker.runs}</td><td className="num">{state.nonStriker.balls}</td><td className="num">{state.nonStriker.fours}</td><td className="num">{state.nonStriker.sixes}</td></tr>
-                  )}
                 </tbody>
               </table>
             </div>
@@ -170,15 +183,12 @@ export function MatchLive() {
               <table>
                 <thead><tr><th>{t('bowler')}</th><th className="num">O</th><th className="num">M</th><th className="num">R</th><th className="num">W</th></tr></thead>
                 <tbody>
-                  {(state.bowlingCard || []).map(p => (
+                  {bowlingRows.map(p => (
                     <tr key={p.playerId}>
                       <td style={{ fontWeight: 700 }}>{p.name}</td>
                       <td className="num">{p.overs}.{p.balls}</td><td className="num">{p.maidens}</td><td className="num">{p.runs}</td><td className="num">{p.wickets}</td>
                     </tr>
                   ))}
-                  {state.bowler && !(state.bowlingCard || []).some(p => p.playerId === state.bowler?.playerId) && (
-                    <tr><td style={{ fontWeight: 700 }}>{state.bowler.name}</td><td className="num">{state.bowler.overs}.{state.bowler.balls}</td><td className="num">{state.bowler.maidens}</td><td className="num">{state.bowler.runs}</td><td className="num">{state.bowler.wickets}</td></tr>
-                  )}
                 </tbody>
               </table>
             </div>

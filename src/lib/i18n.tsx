@@ -3,7 +3,13 @@ import type { Lang } from './types';
 
 const strings = {
   en: {
-    appName: 'Pongal Cup 2026',
+    appName: 'Cricket Live Score',
+    allMatches: 'All matches',
+    events: 'events',
+    myEvents: 'My tournaments & matches',
+    myEventsHint: 'Only tournaments and matches you created with this account can be updated here. Other accounts’ events stay read-only for you.',
+    noOwnedEvents: 'You have not created a tournament or match yet.',
+    otherAccountReadOnly: 'This event belongs to another account',
     live: 'LIVE',
     upcoming: 'Upcoming',
     completed: 'Completed',
@@ -281,7 +287,13 @@ const strings = {
     inviteSaved: 'Scorer invitation saved.',
   },
   te: {
-    appName: 'పొంగల్ కప్ 2026',
+    appName: 'క్రికెట్ లైవ్ స్కోరు',
+    allMatches: 'అన్ని మ్యాచ్‍లు',
+    events: 'ఈవెంట్లు',
+    myEvents: 'నా టూర్నమెంట్లు & మ్యాచ్‍లు',
+    myEventsHint: 'ఈ ఖాతాతో మీరు సృష్టించిన టూర్నమెంట్లు, మ్యాచ్‍లను మాత్రమే ఇక్కడ మార్చగలరు. ఇతర ఖాతాల ఈవెంట్లు మీకు చూడటానికి మాత్రమే కనిపిస్తాయి.',
+    noOwnedEvents: 'మీరు ఇంకా టూర్నమెంట్ లేదా మ్యాచ్ సృష్టించలేదు.',
+    otherAccountReadOnly: 'ఈ ఈవెంట్ మరొక ఖాతాకు చెందింది',
     live: 'ప్రత్యక్షం',
     upcoming: 'రాబోయే మ్యాచ్',
     completed: 'పూర్తయింది',

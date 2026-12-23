@@ -230,6 +230,12 @@ button, a, [role='button'] { -webkit-tap-highlight-color: transparent; touch-act
 .team-row .name { font-weight: 800; font-size: 16px; }
 .team-row .score { font-weight: 900; font-size: 22px; font-variant-numeric: tabular-nums; }
 .team-row.active .name, .team-row.active .score { color: var(--accent); }
+.crease-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 2px 0; }
+.crease-player { border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 12px; padding: 8px 10px; background: rgba(255, 255, 255, 0.05); min-width: 0; }
+.crease-player .eyebrow { display: block; font-size: 9px; opacity: 0.8; margin-bottom: 3px; }
+.crease-player strong { display: block; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crease-player .mono { font-size: 11px; opacity: 0.85; font-weight: 700; }
+@media (max-width: 420px) { .crease-strip { grid-template-columns: 1fr; } }
 
 /* Ball chips */
 .ball { width: 35px; height: 35px; border-radius: 11px; display: inline-flex; align-items: center; justify-content: center; font-weight: 850; font-size: 12px; background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line); font-variant-numeric: tabular-nums; flex: none; }

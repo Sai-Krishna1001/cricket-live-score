@@ -9,17 +9,18 @@ Live demo: **https://cricket-live-score-1980d.web.app**
   - **Create tournament** (`/new/tournament`): name, easy-to-share slug (`/t/your-link`), scorer PIN, overs, venues, points, teams/players, auto fixtures
   - **Create match** (`/new/match`): an individual match with its own `/t/<slug>` share link and two teams, OR add a fixture to a tournament you own
 - **Owner login with email/password** works on any phone (recovery/portability); public viewers need no login
-- **Public home** with Live / Upcoming / Completed tabs, hero live card, points table, and view counts
+- **Public global home** (`/`) showing all Live, Upcoming, and Completed matches across every tournament and individual match — no login required; each shared `/t/<slug>` link shows that event's own page with its points table and view counts
 - **Cricbuzz-style match page**: chase equation (target / need / balls / RRR), current over, recent balls, batting & bowling scorecards, extras, toss, result text, last-updated timestamp
 - **Ball-by-ball scoring** with wide/no-ball, byes/leg byes, wicket types, run-out runs, consecutive-bowler block, maidens, mid-over target, undo, innings break & second-innings setup
 - **Safety/ops**: public read only; owner-only tournament/admin writes; scorer access granted and revoked only by the admin via `scorerInvites`, plus a PIN-bound per-tab scorer session tied to the invited email; single active scorer lock, masked PINs with 5-attempt/10-minute lockout, throttled public writes, offline retry queue, manual result/revision + audit log, typed `RESET` confirmation
 - **Mobile-first UI** (360–430px base): stadium-dark live hero, thumb-zone fixed scorer pad (`0–6` + Undo), collapsible extras/wicket panels, large touch targets, safe-area padding, skeleton loading, compact header menu (no scorer/admin tabs shown to public viewers)
 - **English + తెలుగు** UI (missing Telugu strings fall back to English)
 - **WhatsApp sharing** of tournament and match links
-- Regression checks: `pnpm test` (36 scoring/cricket rules + 11 helper/rules/access checks)
+- **My tournaments & matches** (`/mine`, signed-in): lists only the events created by that account, with direct links to their dashboard, setup wizard, and public page. Other accounts' matches and tournaments can be watched but never edited.
+- Regression checks: `pnpm test` (36 scoring/cricket rules + 13 helper/rules/access checks)
 
 ## Who can score or administer
-Public viewers follow live links with **no login** and have **no scoring or admin access**. Both scorer and admin pages require email/password sign-in:
+Public viewers see all live, upcoming, and completed scores with **no login** and have **no scoring or admin access**. An organizer can update only the tournaments and individual matches they created with their own account, never another account's events (`/mine` lists only your own). Both scorer and admin pages require email/password sign-in:
 - **Owner/admin**: the signed-in `ownerUid`/`ownerEmail` of a tournament created at `/new`. For the seeded legacy demo (`tournaments/default`), only `ksai58247@gmail.com` is admin (`DEMO_OWNER_EMAIL`).
 - **Scorer**: an account explicitly invited by the admin in `/admin` → **Scorer access** (`tournaments/{slug}/scorerInvites/{email}` with `active: true`), who then enters the match PIN at `/score/<id>`. The tab's scorer session is bound to the email, slug, match, and current PIN. Revoking the invite (or rotating the PIN) immediately invalidates active scorer tabs.
 - Legacy demo PINs `1234` (scorer) and `9999` (admin) are **no longer public write credentials**; the admin dashboard can reveal match PINs to invited scorers.
@@ -36,22 +37,25 @@ Public viewers follow live links with **no login** and have **no scoring or admi
 ## URL formats
 | Purpose | Legacy demo | Custom tournament |
 |---|---|---|
-| Home | `/` | `/t/<slug>` |
+| Global home (all matches) | `/` | `/` |
+| Event home | `/t/default` | `/t/<slug>` |
 | Match | `/m/<id>` | `/t/<slug>/m/<id>` |
 | Scorer login | `/score/<id>` | `/t/<slug>/score/<id>` |
 | Admin login | `/admin` | `/t/<slug>/admin` |
 | Setup wizard | `/admin/setup` | `/t/<slug>/admin/setup` |
 | Sign in / create account | `/signin` | `/signin` |
+| My tournaments & matches | `/mine` | `/mine` |
 | Create hub | `/new` | `/new` |
 | Create tournament | `/new/tournament` | `/new/tournament` |
 | Create match | `/new/match` | `/new/match` |
 
-Sign-in never shares a page with creation forms. Creation links appear only in the menu of a signed-in account; direct visits to `/new`, `/new/tournament`, or `/new/match` while signed out redirect to `/signin` and return to the requested page after signing in. Firestore rules independently require `ownerUid == request.auth.uid` for new tournaments and owner access for adding fixtures. The legacy `tournaments/default` demo document remains public-read so existing shared links keep working, but is administered only by `DEMO_OWNER_EMAIL` and uses admin-issued scorer invites. New tournaments and matches are owned by the signed-in email account and protected by Firestore rules.
+Sign-in never shares a page with creation forms. Creation links appear only in the menu of a signed-in account; direct visits to `/new`, `/new/tournament`, or `/new/match` while signed out redirect to `/signin` and return to the requested page after signing in. Firestore rules independently require `ownerUid == request.auth.uid` for new tournaments, owner access for adding fixtures, and owner-only writes for editing any event's settings. The legacy `tournaments/default` demo document remains public-read so existing shared links keep working, but is administered only by `DEMO_OWNER_EMAIL` and uses admin-issued scorer invites. New tournaments and matches are owned by the signed-in email account and protected by Firestore rules.
 
 ## Scaling to ~10,000 concurrent viewers
 The app is designed to avoid "one Firestore read per viewer per ball":
 - Ball-by-ball state lives in `tournaments/{slug}/states/{matchId}` and is subscribed to only on match/scorer/admin pages.
-- Public home viewers read a small `tournaments/{slug}` metadata document containing a **throttled** live score summary (at most one public write per 2.5 seconds), final results, and points.
+- Public event pages read a small `tournaments/{slug}` metadata document containing a **throttled** live score summary (at most one public write per 2.5 seconds), final results, and points.
+- The global all-matches home reads only the lightweight `feed/{slug}` projection (no PINs or player lists) so thousands of viewers see every live, upcoming, and completed match efficiently.
 - Writes are coalesced locally and flushed via a single batched commit; if offline or denied, writes stay queued and retry when back online.
 - Views are recorded once per browser session into an aggregate-only `tournaments/{slug}/analytics/overview` counter (no personal data).
 - Firebase Hosting static assets are served from the global CDN.
@@ -64,8 +68,9 @@ The app is designed to avoid "one Firestore read per viewer per ball":
 - `tournaments/{slug}/locks/{matchId}` — single active scorer lease (admin or invited scorer write, 30s stale timeout)
 - `tournaments/{slug}/scorerInvites/{email}` — admin-created scorer invitations (readable by admin or the invited email; writable only by admin)
 - `tournaments/{slug}/analytics/overview` — aggregate view counters only
+- `feed/{slug}` — small public projection of match titles, teams, live scores and results for the all-matches home (public read; writable only by that event's owner or admin-invited scorer)
 
-`firestore.rules` enforces: public read; create only for your own `ownerUid`; tournament settings/owner identity/PIN changes only for the owner; `scorerInvites` only for `canAdmin(slug)`; score/lock writes only for `canAdmin(slug) || invitedScorer(slug)`, where `invitedScorer` checks an active invite whose `email` matches the signed-in email; analytics aggregate-only; all other paths deny by default.
+`firestore.rules` enforces: public read; create only for your own `ownerUid`; tournament settings/owner identity/PIN changes only for the owner; `scorerInvites` only for `canAdmin(slug)`; score/lock/feed writes only for `canAdmin(slug) || invitedScorer(slug)`, where `invitedScorer` checks an active invite whose `email` matches the signed-in email; analytics aggregate-only; all other paths deny by default.
 
 ## Local development
 ```bash
@@ -78,7 +83,8 @@ pnpm lint
 Without Firebase env vars, the app runs in LocalStorage demo mode (cross-tab sync only).
 
 ## Project structure
-- `src/pages/` — Home, MatchLive, SignInPage, CreateHub, CreateTournament, CreateMatch, Scorer*, Admin*, MatchSetup
+- `src/pages/` — AllMatches, Home, MatchLive, SignInPage, MyEvents, CreateHub, CreateTournament, CreateMatch, Scorer*, Admin*, MatchSetup
+- `src/lib/feed.ts` — lightweight public all-matches projection
 - `src/lib/store.tsx` — split realtime data model, throttled writes, offline queue, analytics
 - `src/lib/scoring.ts` — Cricbuzz-style ball-by-ball engine, manual results & audit
 - `src/lib/cricket.ts` — points/NRR/result text
