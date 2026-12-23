@@ -113,26 +113,17 @@ export function MatchLive() {
               </div>
             </div>
 
-            <div className="notice">
-              {finished && resultText
-                ? <strong>{resultText}</strong>
-                : state.innings === 2 && state.target
-                  ? <><strong>{t('target')} {state.target}</strong> · {t('need')} {needed} {t('runs')}, {ballsLeft} {t('balls')} · {t('reqRate')} {reqRate.toFixed(2)}</>
-                  : <>{t('runRate')}: {runRate.toFixed(2)}</>}
-            </div>
+            {finished && resultText ? (
+              <div className="notice"><strong>{resultText}</strong></div>
+            ) : state.innings === 2 && state.target ? (
+              <div className="notice"><strong>{t('need')} {needed} {t('runs')}</strong> · {t('reqRate')} {reqRate.toFixed(2)}</div>
+            ) : null}
 
             <div className="stat-strip" style={{ margin: '2px 0' }}>
               <div className="stat"><div className="stat-val">{runRate.toFixed(2)}</div><div className="stat-label">{t('runRate')}</div></div>
               <div className="stat"><div className="stat-val">{state.target ?? '—'}</div><div className="stat-label">{t('target')}</div></div>
               <div className="stat"><div className="stat-val">{ballsLeft}</div><div className="stat-label">{t('balls')}</div></div>
             </div>
-
-            {state.innings === 2 && state.target ? (
-              <div className="hero-chase">
-                <span>🎯 {t('target')} {state.target}</span>
-                <span>{t('need')} {needed} {t('runs')} · {ballsLeft} {t('balls')}</span>
-              </div>
-            ) : null}
 
             <div>
               <div className="between tiny" style={{ marginBottom: 6 }}>

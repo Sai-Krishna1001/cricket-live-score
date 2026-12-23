@@ -223,6 +223,8 @@ test('viewer scoreboard clearly labels both batters and the bowler, with accurat
   const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
   assert.ok(css.includes('.crease-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));'), 'crease strip must stay one row with 3 columns');
   assert.ok(!/\.crease-strip \{ grid-template-columns: 1fr/.test(css), 'crease strip must never collapse into multiple rows');
+  assert.ok(!matchLive.includes('hero-chase'), 'remove the duplicate target/need chase banner');
+  assert.equal((matchLive.match(/\{t\('need'\)\}/g) ?? []).length, 1, 'need runs should be shown once');
   assert.ok(matchLive.includes('displayBattingCard(state)') && matchLive.includes('displayBowlingCard(state)'));
   assert.ok(
     matchLive.indexOf('className="crease-strip"') < matchLive.indexOf('className="stat-strip"')
