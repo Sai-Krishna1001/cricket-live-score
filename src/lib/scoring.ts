@@ -77,9 +77,20 @@ function clone<T>(value: T): T {
   return structuredClone(value);
 }
 
+/** Swap strike without transferring accumulated runs/balls between batters. */
 function swap(next: MatchState) {
-  const striker = next.striker;
-  next.striker = next.nonStriker;
+  const byId = new Map<string, BatterStats>();
+  for (const b of [next.striker, next.nonStriker, ...next.battingCard]) {
+    if (b && !byId.has(b.playerId)) byId.set(b.playerId, b);
+  }
+  const live = (b?: BatterStats): BatterStats | undefined => {
+    if (!b) return undefined;
+    const { out: _out, ...stats } = byId.get(b.playerId) ?? b;
+    return stats;
+  };
+  const striker = live(next.striker);
+  const nonStriker = live(next.nonStriker);
+  next.striker = nonStriker;
   next.nonStriker = striker;
 }
 
@@ -204,7 +215,8 @@ export function finishInnings(
   if (next.innings === 1) {
     next.status = 'innings_break';
     next.firstInningsScore = next.score;
-    next.target = next.score + 1;
+    // Keep an admin's revised target instead of overwriting it with score + 1.
+    next.target = next.revision?.target ?? state.target ?? next.score + 1;
     next.resultTextEn = `${battingName} ${next.score}/${next.wickets}`;
     next.resultTextTe = `${battingName} ${next.score}/${next.wickets}`;
     next.lastBallLabel = 'Innings ended';
@@ -322,6 +334,15 @@ export function setManualRevision(
   return next;
 }
 
+/** Start a new over while preserving a returning bowler's innings figures. */
+export function bowlerForNewOver(state: MatchState, pick: Pick): BowlerStats {
+  const prev = state.bowlingCard.find(b => b.playerId === pick.playerId || b.name === pick.name)
+    ?? (state.bowler?.playerId === pick.playerId ? state.bowler : undefined);
+  return prev
+    ? { ...prev, overs: 0, balls: 0 }
+    : bowlerStats(pick);
+}
+
 function chooseNextBowler(
   state: MatchState,
   roster: Player[],
@@ -331,12 +352,12 @@ function chooseNextBowler(
   const previousBowlerId = state.bowler?.playerId;
   const resolved = ensurePlayer(picked, state.bowlingTeamId, roster, added);
   if (resolved && resolved.playerId !== previousBowlerId) {
-    return { bowler: bowlerStats(resolved), needsBowler: false, previousBowlerId };
+    return { bowler: bowlerForNewOver(state, resolved), needsBowler: false, previousBowlerId };
   }
   const fallback = roster.find(p => p.teamId === state.bowlingTeamId && p.id !== previousBowlerId);
   if (fallback) {
     return {
-      bowler: bowlerStats({ playerId: fallback.id, name: fallback.name }),
+      bowler: bowlerForNewOver(state, { playerId: fallback.id, name: fallback.name }),
       needsBowler: false,
       previousBowlerId,
     };
@@ -352,6 +373,12 @@ export function applyBall(
   roster: Player[],
   teamName: (id?: string) => string,
 ): ScoreOutcome {
+  if (state.status !== 'live' || match.status !== 'live') {
+    throw new Error('Match is not live. Scoring is locked.');
+  }
+  if (state.needsBowler || !state.bowler) {
+    throw new Error('Select the next bowler before scoring.');
+  }
   const next = clone(state);
   const addedPlayers: Player[] = [];
   const now = new Date().toISOString();
@@ -441,12 +468,15 @@ export function applyBall(
     ) ?? { playerId: current.playerId, name: current.name };
     const replacement = ensurePlayer(input.newBatter, next.battingTeamId, roster, addedPlayers);
     if (!replacement) throw new Error('Select a replacement batter.');
-    if (runsBat > 0 && next.striker?.playerId === outPick.playerId) {
-      next.striker.runs += runsBat;
-      if (runsBat === 4) next.striker.fours += 1;
-      if (runsBat === 6) next.striker.sixes += 1;
+    // The striker faces the ball even when the non-striker is run out.
+    if (next.striker) {
+      if (runsBat > 0) {
+        next.striker.runs += runsBat;
+        if (runsBat === 4) next.striker.fours += 1;
+        if (runsBat === 6) next.striker.sixes += 1;
+      }
+      if (consumesBall) next.striker.balls += 1;
     }
-    if (consumesBall && next.striker?.playerId === outPick.playerId) next.striker.balls += 1;
 
     const outStats = [next.striker, next.nonStriker, ...next.battingCard]
       .find(b => b?.playerId === outPick.playerId) ?? { ...current, runs: 0, balls: 0, fours: 0, sixes: 0 };
@@ -457,7 +487,7 @@ export function applyBall(
     next.battingCard = upsertBatter(next.battingCard, batterStats(replacement));
 
     if (wicketKind !== 'retired_hurt') next.wickets += 1;
-    if (input.crossed) swap(next);
+    if (input.crossed ?? (runsBat % 2 === 1)) swap(next);
     if (next.striker?.playerId === outPick.playerId) next.striker = batterStats(replacement);
     else if (next.nonStriker?.playerId === outPick.playerId) next.nonStriker = batterStats(replacement);
     else next.striker = batterStats(replacement);
@@ -478,7 +508,7 @@ export function applyBall(
     id: uid('ball'),
     matchId: match.id,
     innings: next.innings,
-    seq: (next.ballEvents?.length ?? 0) + 1,
+    seq: (next.ballEvents?.at(-1)?.seq ?? 0) + 1,
     type: input.kind,
     runsBat,
     runsExtra,

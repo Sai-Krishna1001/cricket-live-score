@@ -1,12 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore, withTournamentPath } from '../lib/store';
 import { uid } from '../lib/id';
+import { hasScorerAccess } from '../lib/scorerSession';
+import { claimScorerLock, releaseScorerLock } from '../lib/scoringLock';
+import { hasFirebase } from '../lib/firebase';
 import type { Match, MatchState, Player, WicketKind } from '../lib/types';
 import {
   applyBall,
+  bowlerForNewOver,
   effectiveOvers,
+  effectiveTarget,
   finishInnings,
   initialisePlayer,
   WICKET_OPTIONS,
@@ -14,20 +19,24 @@ import {
   type Pick as PlayerPick,
 } from '../lib/scoring';
 import { BallChip, oversText } from '../components/ScoreBits';
-import { claimScorerLock, releaseScorerLock } from '../lib/scoringLock';
-import { hasFirebase } from '../lib/firebase';
 
-type Snapshot = MatchState;
+type Snapshot = { state: MatchState; match: Match; players: Player[] };
+type Notice = { text: string; ok: boolean };
 const NEW = '__new__';
+const FINISHED = ['completed', 'abandoned', 'no_result'];
 
 export function ScorerConsole() {
   const { id } = useParams();
   const { t, lang } = useI18n();
-  const { getMatch, getState, getTeam, players, setState, updateMatchAndState, syncState, syncError, retrySync, slug, canWrite } = useStore();
+  const {
+    getMatch, getState, getTeam, players, setState, updateMatchAndState,
+    syncState, syncError, retrySync, slug, canWrite, ready,
+  } = useStore();
   const match = getMatch(id);
   const state = getState(id);
   const [history, setHistory] = useState<Snapshot[]>([]);
-  const [msg, setMsg] = useState('');
+  const [msg, setMsg] = useState<Notice | null>(null);
+  const lastLocalAtRef = useRef<string>('');
   const [secondSetup, setSecondSetup] = useState(false);
   const [s2Striker, setS2Striker] = useState('');
   const [s2NonStriker, setS2NonStriker] = useState('');
@@ -37,50 +46,74 @@ export function ScorerConsole() {
   const [s2NewBowler, setS2NewBowler] = useState('');
   const [nextBatsmanId, setNextBatsmanId] = useState('');
   const [nextBatsmanNew, setNextBatsmanNew] = useState('');
+  const [outBatter, setOutBatter] = useState<'striker' | 'non_striker'>('striker');
   const [nextBowlerId, setNextBowlerId] = useState('');
   const [nextBowlerNew, setNextBowlerNew] = useState('');
   const [wicketKind, setWicketKind] = useState<WicketKind>('out');
   const [wicketRuns, setWicketRuns] = useState(0);
   const [crossed, setCrossed] = useState(false);
 
-  const [lockOk, setLockOk] = useState(true);
+  const authed = Boolean(id && match && hasScorerAccess(slug, match.id, match.scorerPin));
+  const finished = Boolean(match && state && (FINISHED.includes(match.status) || FINISHED.includes(state.status)));
+  const lockEligible = Boolean(ready && authed && canWrite && id && match && !finished);
+  const [lockOk, setLockOk] = useState(!hasFirebase);
   useEffect(() => {
-    if (!id || !hasFirebase) return;
+    if (!lockEligible || !id || !hasFirebase) return;
     let active = true;
-    void claimScorerLock(slug, id).then((ok: boolean) => { if (active) setLockOk(ok); });
+    let claimed = false;
+    void claimScorerLock(slug, id).then((ok: boolean) => {
+      if (active) { claimed = ok; setLockOk(ok); }
+      else if (ok) void releaseScorerLock(slug, id);
+    });
     const timer = window.setInterval(() => {
-      void claimScorerLock(slug, id).then((ok: boolean) => { if (active && !ok) setLockOk(false); });
+      void claimScorerLock(slug, id).then((ok: boolean) => { if (active && !ok) { claimed = false; setLockOk(false); } });
     }, 10000);
-    return () => { active = false; window.clearInterval(timer); void releaseScorerLock(slug, id); };
-  }, [slug, id]);
+    return () => { active = false; window.clearInterval(timer); if (claimed) void releaseScorerLock(slug, id); };
+  }, [slug, id, lockEligible]);
 
-  const authed = id ? (sessionStorage.getItem(`scorer:${slug}:${id}`) === '1' || sessionStorage.getItem(`scorer:${id}`) === '1') : false;
+  if (!ready) return <div className="card stack">{t('syncing')}</div>;
   if (!match) return <div className="card empty">Match not found.</div>;
-  if (!authed) return <div className="card stack"><div>{t('scorerOnly')}</div><Link className="btn btn-primary" to={withTournamentPath(`/score/${match.id}`, slug)}>{t('login')}</Link></div>;
-  if (!lockOk) return <div className="card stack"><div className="notice error">{t('scorerConflict')}</div><button className="btn btn-primary" onClick={() => void claimScorerLock(slug, match.id).then(setLockOk)}>{t('retry')}</button><Link className="btn" to={withTournamentPath(`/m/${match.id}`, slug)}>{t('watchLive')}</Link></div>;
-  if (!canWrite) return <div className="card stack"><div>{t('readOnlyHint')}</div><Link className="btn btn-primary" to={withTournamentPath(`/score/${match.id}`, slug)}>{t('login')}</Link></div>;
-  if (!state) return <div className="card stack"><div>{t('setupMatch')}</div><Link className="btn btn-primary" to={withTournamentPath(`/score/${match.id}/setup`, slug)}>{t('startMatch')}</Link></div>;
+  if (!authed || !canWrite) return <div className="card stack"><div>{t('scorerOnly')}</div><Link className="btn btn-primary" to={withTournamentPath(`/score/${match.id}`, slug)}>{t('login')}</Link></div>;
+  if (!state) return (
+    <div className="card stack">
+      <div>{match.status === 'upcoming' ? t('setupMatch') : t('scoreWillAppear')}</div>
+      {match.status === 'upcoming' && <Link className="btn btn-primary" to={withTournamentPath(`/score/${match.id}/setup`, slug)}>{t('startMatch')}</Link>}
+      <Link className="btn" to={withTournamentPath(`/m/${match.id}`, slug)}>{t('watchLive')}</Link>
+    </div>
+  );
+  if (lockEligible && !lockOk) return (
+    <div className="card stack">
+      <div className="notice error">{t('scorerConflict')}</div>
+      <div className="toolbar">
+        <button className="btn btn-primary" onClick={() => void claimScorerLock(slug, match.id).then(setLockOk)}>{t('retry')}</button>
+        <Link className="btn" to={withTournamentPath(`/m/${match.id}`, slug)}>{t('watchLive')}</Link>
+      </div>
+    </div>
+  );
 
   const batting = getTeam(state.battingTeamId);
   const bowling = getTeam(state.bowlingTeamId);
   const oversLimit = effectiveOvers(match, state);
   const ballsRemaining = Math.max(0, oversLimit * 6 - (state.oversCompleted * 6 + state.ballsInOver));
-  const runsNeeded = Math.max(0, (state.target ?? 0) - state.score);
+  const runsNeeded = Math.max(0, effectiveTarget(state) - state.score);
+  const canScore = state.status === 'live' && match.status === 'live' && !finished && !state.needsBowler && Boolean(state.bowler);
 
   function teamName(teamId?: string) {
     return getTeam(teamId)?.name ?? teamId ?? '';
   }
 
   function commit(next: MatchState, label: string, patch?: Partial<Match>, addedPlayers: Player[] = []) {
-    setHistory(h => [...h.slice(-30), state!]);
+    if (!state || !match) return;
+    setHistory(h => [...h.slice(-30), { state, match, players }]);
     const stamped = { ...next, lastBallLabel: label, lastUpdatedAt: new Date().toISOString() };
-    if (patch || addedPlayers.length) updateMatchAndState(match!.id, patch ?? {}, stamped, addedPlayers);
-    else setState(match!.id, stamped);
-    setMsg(label);
+    lastLocalAtRef.current = stamped.lastUpdatedAt;
+    if (patch || addedPlayers.length) updateMatchAndState(match.id, patch ?? {}, stamped, addedPlayers);
+    else setState(match.id, stamped);
+    setMsg({ text: label, ok: true });
   }
 
   function score(input: BallInput) {
-    if (!state || !match) return;
+    if (!state || !match || !canScore) return;
     try {
       const chosenBowler = resolve(nextBowlerId, nextBowlerNew, state.bowlingTeamId);
       const outcome = applyBall(match, state, { ...input, newBowler: chosenBowler }, players, teamName);
@@ -88,7 +121,7 @@ export function ScorerConsole() {
       commit(outcome.state, outcome.label, outcome.matchPatch, outcome.addedPlayers);
       if (overFinished) { setNextBowlerId(''); setNextBowlerNew(''); }
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : String(err));
+      setMsg({ text: err instanceof Error ? err.message : String(err), ok: false });
     }
   }
 
@@ -110,38 +143,75 @@ export function ScorerConsole() {
   }
 
   function addWicket() {
-    if (!state) return;
+    if (!state || !canScore) return;
     const replacement = resolve(nextBatsmanId, nextBatsmanNew, state.battingTeamId);
-    if (!replacement) { setMsg(t('selectPlayer')); return; }
+    if (!replacement) { setMsg({ text: t('selectPlayer'), ok: false }); return; }
+    const out = outBatter === 'non_striker' ? state.nonStriker : state.striker;
     score({
       kind: 'wicket',
       runs: wicketRuns,
       wicketKind,
-      crossed,
-      outPlayer: state.striker ? { playerId: state.striker.playerId, name: state.striker.name } : undefined,
+      crossed: wicketKind === 'run_out' ? crossed : undefined,
+      outPlayer: out ? { playerId: out.playerId, name: out.name } : undefined,
       newBatter: replacement,
     });
-    setNextBatsmanId(''); setNextBatsmanNew(''); setCrossed(false); setWicketRuns(0);
+    setNextBatsmanId(''); setNextBatsmanNew(''); setCrossed(false); setWicketRuns(0); setOutBatter('striker');
+  }
+
+  function assignNextBowler() {
+    if (!state || !match || !state.needsBowler) return;
+    const pick = resolve(nextBowlerId, nextBowlerNew, state.bowlingTeamId);
+    if (!pick || pick.playerId === state.previousBowlerId) { setMsg({ text: t('selectPlayer'), ok: false }); return; }
+    const added: Player[] = [];
+    const bowler = initialisePlayer(pick, state.bowlingTeamId, players, added);
+    if (!bowler) { setMsg({ text: t('selectPlayer'), ok: false }); return; }
+    const next = structuredClone(state);
+    next.bowler = bowlerForNewOver(state, bowler);
+    next.bowlingCard = [...next.bowlingCard.filter(b => b.playerId !== bowler.playerId), next.bowler];
+    next.needsBowler = false;
+    next.previousBowlerId = state.bowler?.playerId ?? state.previousBowlerId;
+    commit(next, `${t('bowler')}: ${bowler.name}`, {}, added);
+    setNextBowlerId(''); setNextBowlerNew('');
   }
 
   function undo() {
-    if (!match) return;
+    if (!match || !state || !history.length || !canWrite || (lockEligible && !lockOk)) return;
+    if (lastLocalAtRef.current && state.lastUpdatedAt !== lastLocalAtRef.current) {
+      setMsg({ text: t('undoConflict'), ok: false });
+      return;
+    }
     const prev = history[history.length - 1];
-    if (!prev) return;
     setHistory(h => h.slice(0, -1));
-    setState(match.id, { ...prev, lastUpdatedAt: new Date().toISOString() });
-    setMsg(t('undo'));
+    const restored: MatchState = {
+      ...prev.state,
+      lastUpdatedAt: new Date().toISOString(),
+      lastBallLabel: t('undo'),
+      auditLog: [...(prev.state.auditLog ?? []), {
+        id: uid('audit'), at: new Date().toISOString(), kind: 'correction',
+        note: `Undo: ${state.lastBallLabel ?? ''}`,
+      }],
+    };
+    lastLocalAtRef.current = restored.lastUpdatedAt;
+    const missingPlayers = prev.players.filter(p => !players.some(c => c.id === p.id));
+    updateMatchAndState(match.id, {
+      status: prev.match.status,
+      tossWinnerTeamId: prev.match.tossWinnerTeamId,
+      tossDecision: prev.match.tossDecision,
+      battingTeamId: prev.match.battingTeamId,
+      bowlingTeamId: prev.match.bowlingTeamId,
+    }, restored, missingPlayers);
+    setMsg({ text: t('undo'), ok: true });
   }
 
   function endInnings() {
-    if (!state || !match) return;
-    if (!window.confirm(t('endInnings') + '?')) return;
-    const finished = finishInnings(match, state, teamName(state.battingTeamId), teamName(state.bowlingTeamId));
-    commit(finished.state, state.innings === 1 ? t('endInnings') : t('endMatch'), finished.matchPatch);
+    if (!state || !match || finished || state.status !== 'live') return;
+    if (!window.confirm(`${state.innings === 1 ? t('endInnings') : t('endMatch')}?`)) return;
+    const outcome = finishInnings(match, state, teamName(state.battingTeamId), teamName(state.bowlingTeamId));
+    commit(outcome.state, state.innings === 1 ? t('endInnings') : t('endMatch'), outcome.matchPatch);
   }
 
   function openSecondSetup() {
-    if (!state) return;
+    if (!state || state.status !== 'innings_break' || state.innings !== 1) return;
     const chase = players.filter(p => p.teamId === state.bowlingTeamId);
     const defend = players.filter(p => p.teamId === state.battingTeamId);
     setS2Striker(chase[0]?.id || '');
@@ -152,12 +222,14 @@ export function ScorerConsole() {
   }
 
   function confirmSecond() {
-    if (!state || !match) return;
+    if (!state || !match || state.status !== 'innings_break' || state.innings !== 1) return;
     const added: Player[] = [];
     const striker = initialisePlayer(resolve(s2Striker, s2NewStriker, state.bowlingTeamId), state.bowlingTeamId, players, added);
     const nonStriker = initialisePlayer(resolve(s2NonStriker, s2NewNonStriker, state.bowlingTeamId), state.bowlingTeamId, players, added);
     const bowler = initialisePlayer(resolve(s2Bowler, s2NewBowler, state.battingTeamId), state.battingTeamId, players, added);
-    if (!striker || !nonStriker || !bowler || striker.playerId === nonStriker.playerId) { setMsg(t('selectPlayer')); return; }
+    if (!striker || !nonStriker || !bowler
+      || striker.playerId === nonStriker.playerId
+      || striker.name.toLowerCase() === nonStriker.name.toLowerCase()) { setMsg({ text: t('selectPlayer'), ok: false }); return; }
     const next: MatchState = structuredClone(state);
     const prevBat = next.battingTeamId;
     const prevBowl = next.bowlingTeamId;
@@ -176,7 +248,8 @@ export function ScorerConsole() {
     next.overRunsConceded = 0;
     next.needsBowler = false;
     next.firstInningsScore = state.firstInningsScore ?? state.score;
-    next.target = effectiveOvers(match, state) > 0 ? (next.firstInningsScore ?? 0) + 1 : next.target;
+    // Preserve any admin-revised target; otherwise first innings score + 1.
+    next.target = effectiveTarget(state);
     setSecondSetup(false);
     commit(next, '2nd innings started', {
       status: 'live',
@@ -199,8 +272,6 @@ export function ScorerConsole() {
     );
   }
 
-  const canScore = state.status === 'live' && !state.needsBowler;
-
   return (
     <div className="stack scorer-page" style={{ gap: 12 }}>
       <div className="card stack" style={{ gap: 8, padding: 14 }}>
@@ -220,7 +291,7 @@ export function ScorerConsole() {
             <div className="score-mid">{state.score}/{state.wickets}</div>
             <div className="small muted">{oversText(state.oversCompleted, state.ballsInOver, oversLimit)} · vs {bowling?.name}</div>
           </div>
-          {state.innings === 2 && runsNeeded > 0 && (
+          {state.innings === 2 && runsNeeded > 0 && !finished && (
             <div style={{ textAlign: 'right' }}>
               <div className="score-mid" style={{ color: 'var(--green)' }}>{runsNeeded}</div>
               <div className="tiny muted">{t('need')} · {ballsRemaining} {t('balls')}</div>
@@ -233,8 +304,7 @@ export function ScorerConsole() {
           <div className="stat"><div className="stat-val small" style={{ fontWeight: 800 }}>{state.bowler?.name ?? '—'}</div><div className="stat-label">{state.bowler?.runs ?? 0}-{state.bowler?.wickets ?? 0} · {t('bowler')}</div></div>
         </div>
         <div className="between tiny muted">
-          <button className="btn small btn-ghost" disabled={!canScore} onClick={() => {
-            if (!state) return;
+          <button className="btn small btn-ghost" disabled={!canScore || (lockEligible && !lockOk)} onClick={() => {
             const next = structuredClone(state);
             const s = next.striker; next.striker = next.nonStriker; next.nonStriker = s;
             commit(next, t('swapStriker'));
@@ -245,10 +315,27 @@ export function ScorerConsole() {
           <div className="tiny muted" style={{ marginBottom: 6 }}>{t('thisOver')}</div>
           <div className="balls-row">{state.currentOverBalls.map((b, i) => <BallChip key={i} value={b} />)}</div>
         </div>
+        {finished && <div className="notice small">{state.resultTextEn || t('matchFinished')}</div>}
         {state.needsBowler && <div className="notice error tiny">{t('needNextBowler')}</div>}
-        {msg && <div className="notice success tiny">{msg}</div>}
+        {msg && <div className={`notice ${msg.ok ? 'success' : 'error'} tiny`}>{msg.text}</div>}
         {syncState === 'error' && <div className="notice error tiny">{syncError} <button className="btn small" onClick={retrySync}>{t('retry')}</button></div>}
       </div>
+
+      {state.status === 'live' && !finished && state.needsBowler && (
+        <div className="card stack">
+          <div className="tiny muted">{t('needNextBowler')}</div>
+          <div className="field">
+            <label>{t('nextBowler')} ({bowling?.name})</label>
+            <select value={nextBowlerId} onChange={e => setNextBowlerId(e.target.value)}>
+              <option value="">{t('selectPlayer')}</option>
+              {players.filter(p => p.teamId === state.bowlingTeamId && p.id !== state.previousBowlerId).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              <option value={NEW}>{t('typeNewName')}</option>
+            </select>
+            {nextBowlerId === NEW && <input value={nextBowlerNew} onChange={e => setNextBowlerNew(e.target.value)} placeholder={t('typeNewName')} />}
+          </div>
+          <button className="btn btn-primary btn-block" onClick={assignNextBowler}>{t('confirmBowler')}</button>
+        </div>
+      )}
 
       {canScore && (
         <details className="card panel">
@@ -304,6 +391,13 @@ export function ScorerConsole() {
               </select>
             </div>
           </div>
+          <div className="field">
+            <label>{t('outBatter')}</label>
+            <select value={outBatter} onChange={e => setOutBatter(e.target.value as 'striker' | 'non_striker')}>
+              <option value="striker">{state.striker?.name ?? t('striker')} ({t('striker')})</option>
+              <option value="non_striker">{state.nonStriker?.name ?? t('nonStriker')} ({t('nonStriker')})</option>
+            </select>
+          </div>
           {wicketKind === 'run_out' && (
             <label className="small row" style={{ gap: 8 }}>
               <input type="checkbox" checked={crossed} onChange={e => setCrossed(e.target.checked)} /> {t('crossed')}
@@ -325,7 +419,7 @@ export function ScorerConsole() {
       {secondSetup && (
         <div className="card stack">
           <h2 className="section-title">{t('selectPlayers')}</h2>
-          <div className="tiny muted">{teamName(state.battingTeamId)} {t('vs')} {teamName(state.bowlingTeamId)} · {t('target')} {state.target}</div>
+          <div className="tiny muted">{teamName(state.bowlingTeamId)} {t('vs')} {teamName(state.battingTeamId)} · {t('target')} {effectiveTarget(state)}</div>
           {secondField(t('striker'), s2Striker, setS2Striker, s2NewStriker, setS2NewStriker, players.filter(p => p.teamId === state.bowlingTeamId))}
           {secondField(t('nonStriker'), s2NonStriker, setS2NonStriker, s2NewNonStriker, setS2NewNonStriker, players.filter(p => p.teamId === state.bowlingTeamId))}
           {secondField(t('openingBowler'), s2Bowler, setS2Bowler, s2NewBowler, setS2NewBowler, players.filter(p => p.teamId === state.battingTeamId))}
@@ -340,7 +434,9 @@ export function ScorerConsole() {
         {state.status === 'innings_break' && state.innings === 1 && (
           <button className="btn btn-primary" onClick={openSecondSetup}>{t('startInnings')} (2nd)</button>
         )}
-        <button className="btn btn-danger" onClick={endInnings}>{state.innings === 1 ? t('endInnings') : t('endMatch')}</button>
+        {state.status === 'live' && !finished && (
+          <button className="btn btn-danger" onClick={endInnings}>{state.innings === 1 ? t('endInnings') : t('endMatch')}</button>
+        )}
         <Link className="btn" to={withTournamentPath(`/m/${match.id}`, slug)}>{t('watchLive')}</Link>
       </div>
 
@@ -353,7 +449,7 @@ export function ScorerConsole() {
           {[0, 1, 2, 3, 4, 5, 6].map(r => (
             <button key={r} className={`score-btn ${r === 4 || r === 6 ? 'boundary' : 'run'}`} disabled={!canScore} onClick={() => addRuns(r)}>{r}</button>
           ))}
-          <button className="score-btn undo-btn" disabled={history.length === 0} onClick={undo}>↩ {t('undo')}</button>
+          <button className="score-btn undo-btn" disabled={!history.length || !canWrite || (lockEligible && !lockOk)} onClick={undo}>↩ {t('undo')}</button>
         </div>
       </div>
     </div>

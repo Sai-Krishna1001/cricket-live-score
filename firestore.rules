@@ -63,10 +63,14 @@ service cloud.firestore {
         allow write: if canManage(slug);
       }
 
-      // Single active scorer control.
+      // Single active scorer control: only lease fields may be written.
       match /locks/{matchId} {
         allow read: if true;
-        allow write: if canManage(slug);
+        allow create, update: if canManage(slug) &&
+          request.resource.data.keys().hasOnly(['scorerId', 'updatedAt', 'claimedAtMs']) &&
+          (!('scorerId' in request.resource.data) || request.resource.data.scorerId is string) &&
+          (!('claimedAtMs' in request.resource.data) || request.resource.data.claimedAtMs is int);
+        allow delete: if canManage(slug);
       }
 
       // Aggregate view analytics only (no personal data). Clients may increment counters once per session.

@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore, withTournamentPath } from '../lib/store';
 import { uid } from '../lib/id';
+import { hasScorerAccess } from '../lib/scorerSession';
+import { claimScorerLock, releaseScorerLock } from '../lib/scoringLock';
+import { hasFirebase } from '../lib/firebase';
 import type { BatterStats, BowlerStats, MatchState, Player } from '../lib/types';
 import { initialisePlayer, type Pick } from '../lib/scoring';
 
@@ -14,9 +17,7 @@ export function MatchSetup() {
   const { t } = useI18n();
   const { getMatch, getTeam, players, updateMatchAndState, slug, canWrite, ready } = useStore();
   const match = getMatch(id);
-  const authed = id ? (sessionStorage.getItem(`scorer:${slug}:${id}`) === '1' || sessionStorage.getItem(`scorer:${id}`) === '1') : false;
-  const a = getTeam(match?.teamAId);
-  const b = getTeam(match?.teamBId);
+  const authed = Boolean(id && match && hasScorerAccess(slug, match.id, match.scorerPin));
 
   const initialToss = match?.tossWinnerTeamId || match?.teamAId || '';
   const initialDecision = match?.tossDecision || 'bat';
@@ -32,15 +33,55 @@ export function MatchSetup() {
   const [nonStrikerNew, setNonStrikerNew] = useState('');
   const [bowlerNew, setBowlerNew] = useState('');
   const [error, setError] = useState('');
+  const [formKey, setFormKey] = useState('');
+  const [lockOk, setLockOk] = useState(!hasFirebase);
+  const handoffRef = useRef(false);
+
+  // Re-seed the form once real tournament data arrives (seed data is shown while loading).
+  const nextKey = `${ready}:${match?.id ?? ''}:${match?.tossWinnerTeamId ?? ''}:${match?.tossDecision ?? ''}:${players.length}`;
+  if (ready && match && formKey !== nextKey) {
+    setFormKey(nextKey);
+    setTossWinner(initialToss);
+    setDecision(initialDecision);
+    setStrikerSel(players.find(p => p.teamId === initialBatting)?.id || '');
+    setNonStrikerSel(players.filter(p => p.teamId === initialBatting)[1]?.id || '');
+    setBowlerSel(players.find(p => p.teamId === initialBowling)?.id || '');
+    setStrikerNew(''); setNonStrikerNew(''); setBowlerNew(''); setError('');
+  }
+
+  const lockEligible = Boolean(ready && authed && canWrite && id && match?.status === 'upcoming');
+  useEffect(() => {
+    if (!lockEligible || !id || !hasFirebase) return;
+    let active = true;
+    let claimed = false;
+    void claimScorerLock(slug, id).then((ok: boolean) => {
+      if (active) { claimed = ok; setLockOk(ok); }
+      else if (ok) void releaseScorerLock(slug, id);
+    });
+    const timer = window.setInterval(() => {
+      void claimScorerLock(slug, id).then((ok: boolean) => { if (active && !ok) { claimed = false; setLockOk(false); } });
+    }, 10000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      if (claimed && !handoffRef.current) void releaseScorerLock(slug, id);
+    };
+  }, [slug, id, lockEligible]);
 
   if (!ready) return <div className="card">{t('syncing')}</div>;
-  if (!match || !a || !b) return <div className="card">Match not found.</div>;
+  if (!match || !getTeam(match.teamAId) || !getTeam(match.teamBId)) return <div className="card">Match not found.</div>;
 
+  const a = getTeam(match.teamAId)!;
+  const b = getTeam(match.teamBId)!;
   const other = (teamId: string) => teamId === match.teamAId ? match.teamBId : match.teamAId;
   const battingTeamId = decision === 'bat' ? tossWinner : other(tossWinner);
   const bowlingTeamId = other(battingTeamId);
   const batPlayers = players.filter(p => p.teamId === battingTeamId);
   const bowlPlayers = players.filter(p => p.teamId === bowlingTeamId);
+
+  if (!authed || !canWrite) return <div className="card stack"><div>{t('scorerOnly')}</div><Link className="btn btn-primary" to={withTournamentPath(`/score/${match.id}`, slug)}>{t('login')}</Link></div>;
+  if (match.status !== 'upcoming') return <div className="card stack"><div className="notice error">{t('matchAlreadyStarted')}</div><Link className="btn btn-primary" to={withTournamentPath(`/score/${match.id}/console`, slug)}>{t('watchLive')}</Link></div>;
+  if (!lockOk) return <div className="card stack"><div className="notice error">{t('scorerConflict')}</div><button className="btn btn-primary" onClick={() => void claimScorerLock(slug, match.id).then(setLockOk)}>{t('retry')}</button></div>;
 
   function resetPlayers(winner: string, choice: 'bat' | 'bowl') {
     const batting = choice === 'bat' ? winner : other(winner);
@@ -71,17 +112,21 @@ export function MatchSetup() {
     return p ? { playerId: p.id, name: p.name } : null;
   }
 
-  if (!authed || !canWrite) return <div className="card stack"><div>{t('scorerOnly')}</div><Link className="btn btn-primary" to={withTournamentPath(`/score/${match.id}`, slug)}>{t('login')}</Link></div>;
-
-  function start(e: React.FormEvent) {
+  async function start(e: React.FormEvent) {
     e.preventDefault();
     if (!match) return;
+    if (hasFirebase && !(await claimScorerLock(slug, match.id))) {
+      setError(t('scorerConflict'));
+      setLockOk(false);
+      return;
+    }
     const addedPlayers: Player[] = [];
     const striker = initialisePlayer(resolve(strikerSel, strikerNew, battingTeamId) ?? undefined, battingTeamId, players, addedPlayers);
     const nonStriker = initialisePlayer(resolve(nonStrikerSel, nonStrikerNew, battingTeamId) ?? undefined, battingTeamId, players, addedPlayers);
     const bowler = initialisePlayer(resolve(bowlerSel, bowlerNew, bowlingTeamId) ?? undefined, bowlingTeamId, players, addedPlayers);
-    if (!striker || !nonStriker || !bowler) { setError(t('selectPlayer')); return; }
-    if (striker.playerId === nonStriker.playerId) { setError(t('selectPlayer')); return; }
+    if (!striker || !nonStriker || !bowler
+      || striker.playerId === nonStriker.playerId
+      || striker.name.toLowerCase() === nonStriker.name.toLowerCase()) { setError(t('selectPlayer')); return; }
     setError('');
     const now = new Date().toISOString();
     const batter = (p: Pick): BatterStats => ({ ...p, runs: 0, balls: 0, fours: 0, sixes: 0 });
@@ -101,6 +146,8 @@ export function MatchSetup() {
       battingTeamId,
       bowlingTeamId,
     }, state, addedPlayers);
+    // Keep the lock through the setup → console handoff.
+    handoffRef.current = true;
     nav(withTournamentPath(`/score/${match.id}/console`, slug));
   }
 

@@ -3,32 +3,35 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore, withTournamentPath } from '../lib/store';
 import { friendlyAuthError, useAuth } from '../lib/auth';
+import { grantScorerAccess } from '../lib/scorerSession';
 import { clearFailures, lockSeconds, recordFailure } from '../lib/rateLimit';
 import { Icon } from '../components/Icon';
 
 export function ScorerEntry() {
   const { id } = useParams();
   const { t } = useI18n();
-  const { matches, getMatch, getTeam, tournament, slug, canWrite } = useStore();
-  const { signIn } = useAuth();
+  const { matches, getMatch, getTeam, tournament, slug, canWrite, ready } = useStore();
+  const { signIn, signOutUser } = useAuth();
   const nav = useNavigate();
-  const [matchId, setMatchId] = useState(id || matches[0]?.id || '');
+  const [selectedId, setSelectedId] = useState('');
   const [pin, setPin] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const match = getMatch(matchId || id);
+  // Seed matches are shown until Firestore loads; fall back to the first real match.
+  const matchId = id || (matches.some(m => m.id === selectedId) ? selectedId : (matches[0]?.id || ''));
+  const match = getMatch(matchId);
   const hasOwner = Boolean(tournament.ownerEmail);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true); setErr('');
-    const m = getMatch(matchId);
-    const scope = `scorer:${slug}:${matchId}`;
-    const wait = lockSeconds(scope);
-    if (wait > 0) { setErr(`${t('tooManyAttempts')} ${wait}s`); setBusy(false); return; }
     try {
+      const m = getMatch(matchId);
+      const scope = `scorer:${slug}:${matchId}`;
+      const wait = lockSeconds(scope);
+      if (wait > 0) { setErr(`${t('tooManyAttempts')} ${wait}s`); return; }
       if (!m) throw new Error('Select a match first.');
       if (!pin.trim() || pin.trim() !== m.scorerPin) {
         const locked = recordFailure(scope);
@@ -39,15 +42,24 @@ export function ScorerEntry() {
         const signed = await signIn(email, password);
         const ownerMatches = (!tournament.ownerEmail || signed.email?.toLowerCase() === tournament.ownerEmail.toLowerCase())
           && (!tournament.ownerUid || signed.uid === tournament.ownerUid);
-        if (!ownerMatches) throw new Error('This account does not own this tournament.');
+        if (!ownerMatches) {
+          await signOutUser();
+          throw new Error('This account does not own this tournament.');
+        }
       }
       clearFailures(scope);
-      sessionStorage.setItem(`scorer:${slug}:${m.id}`, '1');
-      nav(withTournamentPath(m.status === 'upcoming' ? `/score/${m.id}/setup` : `/score/${m.id}/console`, slug));
+      grantScorerAccess(slug, m.id, m.scorerPin);
+      if (!['live', 'innings_break'].includes(m.status)) {
+        if (m.status === 'upcoming') nav(withTournamentPath(`/score/${m.id}/setup`, slug));
+        else nav(withTournamentPath(`/m/${m.id}`, slug));
+      } else {
+        nav(withTournamentPath(`/score/${m.id}/console`, slug));
+      }
     } catch (error) {
       setErr(friendlyAuthError(error));
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   }
 
   return (
@@ -57,10 +69,11 @@ export function ScorerEntry() {
         <h1 className="page-title">{t('login')}</h1>
         <p className="small muted" style={{ margin: '6px 0 0' }}>{t('scorerOnly')}</p>
       </div>
+      {!ready && <div className="notice small">{t('syncing')}</div>}
       <form className="card stack" onSubmit={submit}>
         <div className="field">
           <label>{t('match')}</label>
-          <select value={matchId} onChange={e => setMatchId(e.target.value)}>
+          <select value={matchId} onChange={e => setSelectedId(e.target.value)} disabled={!ready || !matches.length}>
             {matches.map(m => {
               const a = getTeam(m.teamAId); const b = getTeam(m.teamBId);
               return <option key={m.id} value={m.id}>#{m.matchNumber} {a?.shortName} vs {b?.shortName}</option>;
@@ -80,7 +93,7 @@ export function ScorerEntry() {
           </div>
         )}
         {err && <div className="notice error">{err}</div>}
-        <button className="btn btn-primary btn-block" type="submit" disabled={busy}><Icon name="admin" size={17} /> {busy ? '...' : t('continue')}</button>
+        <button className="btn btn-primary btn-block" type="submit" disabled={busy || !ready || !matches.length}><Icon name="admin" size={17} /> {busy ? '...' : t('continue')}</button>
       </form>
     </div>
   );

@@ -260,7 +260,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const activeUser = user ?? (app ? getAuth(app).currentUser : null);
   const canWrite = !hasFirebase || !db || !dbState.tournament.ownerUid
-    || Boolean(activeUser && (activeUser.uid === dbState.tournament.ownerUid || (dbState.tournament.ownerEmail && activeUser.email === dbState.tournament.ownerEmail)));
+    || Boolean(activeUser && (activeUser.uid === dbState.tournament.ownerUid
+      || (dbState.tournament.ownerEmail && activeUser.email?.toLowerCase() === dbState.tournament.ownerEmail.toLowerCase())));
 
   const flush = useCallback(async (force = false) => {
     if (!hasFirebase || !db) return;
@@ -421,6 +422,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const statesToSet: Record<string, MatchState> = {};
     const statesToDelete: string[] = [];
     for (const [id, state] of Object.entries(withPoints.states)) {
+      // Never push display-only states reconstructed from the legacy meta doc
+      // into the detailed states subcollection unless they actually changed.
+      if (JSON.stringify(state) === JSON.stringify(dbState.states[id])) continue;
       const serialized = JSON.stringify(state);
       if (lastSentRef.current[id] !== serialized) statesToSet[id] = state;
     }
@@ -499,7 +503,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         : dbState.players,
       matches: dbState.matches.map(m => m.id === id ? { ...m, ...patch } : m),
       states: { ...dbState.states, [id]: state },
-    }, patch.status !== undefined || addedPlayers.length > 0),
+    }, patch.status !== undefined || addedPlayers.length > 0 || state.needsBowler !== dbState.states[id]?.needsBowler),
     upsertTeam: (team) => commit({ ...dbState, teams: dbState.teams.some(t => t.id === team.id) ? dbState.teams.map(t => t.id === team.id ? team : t) : [...dbState.teams, team] }, true),
     deleteTeam: (id) => commit({ ...dbState, teams: dbState.teams.filter(t => t.id !== id), players: dbState.players.filter(p => p.teamId !== id) }, true),
     upsertPlayer: (player) => commit({ ...dbState, players: dbState.players.some(p => p.id === player.id) ? dbState.players.map(p => p.id === player.id ? player : p) : [...dbState.players, player] }, true),

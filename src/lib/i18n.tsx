@@ -135,7 +135,7 @@ const strings = {
     viewCount: 'Views',
     total: 'Total',
     recentBalls: 'Recent balls',
-    scorerConflict: 'Another scorer is currently active on this match. Wait a moment or take over.',
+    scorerConflict: 'Another scorer is currently active on this match. Wait a moment and retry.',
     setupTournament: 'Tournament Setup',
     stepDetails: '1. Details',
     stepTeams: '2. Teams & Players',
@@ -218,6 +218,11 @@ const strings = {
     marginRuns: 'Margin (runs)',
     marginWickets: 'Margin (wickets)',
     tooManyAttempts: 'Too many wrong PINs. Try again in',
+    outBatter: 'Batter out',
+    confirmBowler: 'Confirm bowler',
+    matchFinished: 'This match is finished. Scoring is locked.',
+    matchAlreadyStarted: 'This match has already started. Open the scoring console instead.',
+    undoConflict: 'Score changed on another device. Reload before undoing.',
   },
   te: {
     appName: 'పొంగల్ కప్ 2026',
@@ -435,6 +440,11 @@ const strings = {
     recentBalls: 'ఇటీవలి బంతులు',
     scorerConflict: 'ఈ మ్యాచ్‍కు మరొక స్కోరర్ ప్రస్తుతం యాక్టివ్‍గా ఉన్నారు. కాసేపు వేచి ఉండి మళ్లీ ప్రయత్నించండి.',
     allOut: 'ఆల్ అవుట్',
+    outBatter: 'అవుట్ అయిన బ్యాటర్',
+    confirmBowler: 'బౌలర్ నిర్ధారించు',
+    matchFinished: 'ఈ మ్యాచ్ ముగిసింది. స్కోరింగ్ మూసివేయబడింది.',
+    matchAlreadyStarted: 'ఈ మ్యాచ్ ఇప్పటికే ప్రారంభమైంది. స్కోరింగ్ కన్సోల్ తెరువండి.',
+    undoConflict: 'మరొక పరికరంలో స్కోరు మారింది. వెనక్కి తీసే ముందు రీఫ్రెష్ చేయండి.',
   },
 } as const;
 

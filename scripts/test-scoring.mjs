@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { applyBall, markManualResult } from '../src/lib/scoring.ts';
+import { applyBall, effectiveTarget, finishInnings, markManualResult } from '../src/lib/scoring.ts';
 import { calcPoints } from '../src/lib/cricket.ts';
 
 const roster = [
@@ -175,6 +175,188 @@ test('walkover awards points but keeps NRR neutral', () => {
   assert.equal(b.lost, 1);
   assert.equal(a.runsFor, 0);
   assert.equal(a.nrr, 0);
+});
+
+test('scoring rejects balls when the match is not live', () => {
+  const done = makeState({ status: 'completed' });
+  assert.throws(() => applyBall(makeMatch({ status: 'completed' }), done, { kind: 'run', runs: 1 }, roster, teamName), /not live/);
+  assert.throws(() => applyBall(makeMatch(), done, { kind: 'run', runs: 1 }, roster, teamName), /not live/);
+});
+
+test('scoring rejects balls until the next bowler is assigned', () => {
+  const stuck = makeState({ needsBowler: true });
+  assert.throws(() => applyBall(makeMatch(), stuck, { kind: 'run', runs: 1 }, roster, teamName), /next bowler/i);
+  const noBowler = makeState({ bowler: undefined });
+  assert.throws(() => applyBall(makeMatch(), noBowler, { kind: 'run', runs: 1 }, roster, teamName), /next bowler/i);
+});
+
+test('non-striker run out credits the striker for runs and balls faced', () => {
+  const out = applyBall(makeMatch(), makeState(), {
+    kind: 'wicket', runs: 2, wicketKind: 'run_out',
+    outPlayer: { playerId: 'p2', name: 'P2' },
+    newBatter: { playerId: 'p3', name: 'P3' },
+    crossed: true,
+  }, roster, teamName);
+  assert.equal(out.state.score, 2);
+  assert.equal(out.state.wickets, 1);
+  assert.equal(out.state.striker.playerId, 'p3');
+  assert.equal(out.state.nonStriker.playerId, 'p1');
+  assert.equal(out.state.nonStriker.runs, 2);
+  assert.equal(out.state.nonStriker.balls, 1);
+  assert.equal(out.state.battingCard.find((b) => b.out === 'run out')?.playerId, 'p2');
+  assert.equal(out.state.bowler.wickets, 0);
+});
+
+test('wicket with odd completed runs keeps the surviving batter on strike and their own stats', () => {
+  const out = applyBall(makeMatch(), makeState(), {
+    kind: 'wicket', runs: 1, wicketKind: 'run_out',
+    outPlayer: { playerId: 'p1', name: 'P1' },
+    newBatter: { playerId: 'p3', name: 'P3' },
+    crossed: true,
+  }, roster, teamName);
+  assert.equal(out.state.striker.playerId, 'p2');
+  assert.equal(out.state.nonStriker.playerId, 'p3');
+  assert.equal(out.state.battingCard.find((b) => b.playerId === 'p1')?.runs, 1);
+  assert.equal(out.state.battingCard.find((b) => b.playerId === 'p1')?.balls, 1);
+  assert.equal(out.state.striker.runs, 0);
+});
+
+test('strike rotation preserves each batter’s runs and balls', () => {
+  const first = applyBall(makeMatch(), makeState(), { kind: 'run', runs: 1 }, roster, teamName).state;
+  assert.equal(first.striker.playerId, 'p2');
+  assert.equal(first.nonStriker.playerId, 'p1');
+  assert.equal(first.striker.runs, 0);
+  assert.equal(first.nonStriker.runs, 1);
+  assert.equal(first.nonStriker.balls, 1);
+  const second = applyBall(makeMatch(), first, { kind: 'run', runs: 4 }, roster, teamName).state;
+  assert.equal(second.striker.playerId, 'p2');
+  assert.equal(second.nonStriker.playerId, 'p1');
+  assert.equal(second.striker.runs, 4);
+  assert.equal(second.striker.balls, 1);
+  assert.equal(second.striker.fours, 1);
+  assert.equal(second.nonStriker.runs, 1);
+  const third = applyBall(makeMatch(), second, { kind: 'run', runs: 1 }, roster, teamName).state;
+  assert.equal(third.striker.playerId, 'p1');
+  assert.equal(third.nonStriker.playerId, 'p2');
+  assert.equal(third.striker.runs, 1);
+  assert.equal(third.striker.balls, 1);
+  assert.equal(third.nonStriker.runs, 5);
+  assert.equal(third.nonStriker.balls, 2);
+});
+
+test('run out with crossed unchecked does not swap strike', () => {
+  const out = applyBall(makeMatch(), makeState(), {
+    kind: 'wicket', runs: 1, wicketKind: 'run_out', crossed: false,
+    newBatter: { playerId: 'p3', name: 'P3' },
+  }, roster, teamName);
+  assert.equal(out.state.striker.playerId, 'p3');
+  assert.equal(out.state.nonStriker.playerId, 'p2');
+});
+
+test('wide strike swap follows extra runs run rather than total penalty', () => {
+  const swap = applyBall(makeMatch(), makeState(), { kind: 'wide', runs: 1 }, roster, teamName);
+  assert.equal(swap.state.score, 2);
+  assert.equal(swap.state.striker.playerId, 'p2');
+  const stay = applyBall(makeMatch(), makeState(), { kind: 'wide', runs: 2 }, roster, teamName);
+  assert.equal(stay.state.score, 3);
+  assert.equal(stay.state.striker.playerId, 'p1');
+});
+
+test('no ball with odd bat runs swaps strike', () => {
+  const out = applyBall(makeMatch(), makeState(), { kind: 'noball', runs: 3 }, roster, teamName);
+  assert.equal(out.state.score, 4);
+  assert.equal(out.state.striker.playerId, 'p2');
+  assert.equal(out.state.ballsInOver, 0);
+});
+
+test('byes and leg byes do not add to batter runs', () => {
+  const out = applyBall(makeMatch(), makeState(), { kind: 'legbye', runs: 2 }, roster, teamName);
+  assert.equal(out.state.score, 2);
+  assert.equal(out.state.extras.legbyes, 2);
+  assert.equal(out.state.striker.runs, 0);
+  assert.equal(out.state.striker.balls, 1);
+  assert.equal(out.state.bowler.runs, 0);
+});
+
+test('retired hurt does not consume a legal ball but still adds completed runs', () => {
+  const out = applyBall(makeMatch(), makeState(), {
+    kind: 'wicket', runs: 3, wicketKind: 'retired_hurt',
+    newBatter: { playerId: 'p3', name: 'P3' },
+  }, roster, teamName);
+  assert.equal(out.state.score, 3);
+  assert.equal(out.state.wickets, 0);
+  assert.equal(out.state.ballsInOver, 0);
+  assert.equal(out.state.striker.playerId, 'p2');
+  assert.equal(out.state.battingCard.find((b) => b.out === 'retired hurt')?.playerId, 'p1');
+  assert.equal(out.state.battingCard.find((b) => b.playerId === 'p1')?.runs, 3);
+});
+
+test('all out ends the innings immediately', () => {
+  const state = makeState({ wickets: 9, battingCard: [] });
+  const out = applyBall(makeMatch(), state, {
+    kind: 'wicket', wicketKind: 'bowled', newBatter: { playerId: 'p3', name: 'P3' },
+  }, roster, teamName);
+  assert.equal(out.state.wickets, 10);
+  assert.equal(out.state.status, 'innings_break');
+  assert.equal(out.matchPatch.status, 'innings_break');
+});
+
+test('completing the overs limit ends the first innings', () => {
+  const state = makeState({ oversCompleted: 9, ballsInOver: 5, overRunsConceded: 6, score: 40 });
+  const out = applyBall(makeMatch({ oversLimit: 10 }), state, { kind: 'run', runs: 1 }, roster, teamName);
+  assert.equal(out.state.oversCompleted, 10);
+  assert.equal(out.state.status, 'innings_break');
+  assert.equal(out.state.firstInningsScore, 41);
+  assert.equal(out.state.target, 42);
+});
+
+test('first innings end preserves an admin revised target', () => {
+  const state = makeState({ revision: { target: 130, note: 'Rain', revisedAt: '2026-01-01T00:00:00.000Z' } });
+  const out = finishInnings(makeMatch(), state, 'Team A', 'Team B');
+  assert.equal(out.state.target, 130);
+  assert.equal(effectiveTarget(out.state), 130);
+});
+
+test('second innings finishing one run short of target is a tie', () => {
+  const state = makeState({
+    innings: 2, firstInningsScore: 19, target: 20, score: 18, status: 'live',
+    oversCompleted: 9, ballsInOver: 5,
+  });
+  const out = applyBall(makeMatch(), state, { kind: 'run', runs: 1 }, roster, teamName);
+  assert.equal(out.state.status, 'completed');
+  assert.equal(out.state.result.kind, 'tie');
+  assert.equal(out.state.resultTextEn, 'Match tied');
+});
+
+test('second innings win margin uses wickets remaining', () => {
+  const state = makeState({ innings: 2, firstInningsScore: 19, target: 20, score: 18, wickets: 3 });
+  const out = applyBall(makeMatch(), state, { kind: 'run', runs: 6 }, roster, teamName);
+  assert.equal(out.state.result.kind, 'win');
+  assert.equal(out.state.result.winnerTeamId, 'a');
+  assert.equal(out.state.result.marginWickets, 7);
+});
+
+test('ball events are numbered in order and capped at 600', () => {
+  let state = makeState();
+  for (let i = 0; i < 610; i++) {
+    state = applyBall(makeMatch(), state, { kind: 'wide', runs: 0 }, roster, teamName).state;
+  }
+  assert.equal(state.ballEvents.length, 600);
+  assert.equal(state.ballEvents.at(-1).seq, 610);
+});
+
+test('manual revision is included in points NRR calculation', () => {
+  const state = makeState({
+    innings: 2, firstInningsScore: 60, target: 61, score: 61, status: 'completed',
+    oversCompleted: 5, ballsInOver: 0,
+    result: { kind: 'win', winnerTeamId: 'a', marginWickets: 9 },
+    revision: { oversLimit: 6, target: 61, note: 'Rain', revisedAt: '2026-01-01T00:00:00.000Z' },
+  });
+  const rows = calcPoints([makeMatch({ status: 'completed', oversLimit: 10 })], { m1: state }, teams, tournament);
+  const a = rows.find((r) => r.teamId === 'a');
+  assert.equal(a.won, 1);
+  assert.ok(a.runsFor > 0);
+  assert.notEqual(a.nrr, 0);
 });
 
 console.log('\nAll scoring checks passed.');
