@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore, withTournamentPath } from '../lib/store';
 import { effectiveOvers } from '../lib/scoring';
-import { BallChip, StatusPill, copyText, formatTime, oversText, shareWhatsApp } from '../components/ScoreBits';
+import { BallChip, StatusPill, TeamCrest, copyText, formatTime, oversText, shareWhatsApp } from '../components/ScoreBits';
 import { Icon } from '../components/Icon';
 
 type Tab = 'live' | 'upcoming' | 'completed';
@@ -22,9 +22,10 @@ export function Home() {
   const activeTab: Tab = tab === 'live' && !live && upcoming.length ? 'upcoming' : tab;
 
   const liveUrl = live ? `${window.location.origin}${withTournamentPath(`/m/${live.id}`, slug)}` : `${window.location.origin}${withTournamentPath('/', slug)}`;
+  const battingTeam = liveState ? getTeam(liveState.battingTeamId) : undefined;
   const liveOpponent = live && liveState ? getTeam(liveState.battingTeamId === live.teamAId ? live.teamBId : live.teamAId) : undefined;
   const shareText = live && liveState
-    ? `🏏 ${tournament.nameEn} LIVE: ${getTeam(liveState.battingTeamId)?.name} ${liveState.score}/${liveState.wickets} (${oversText(liveState.oversCompleted, liveState.ballsInOver)}) vs ${liveOpponent?.name}. Watch: ${liveUrl}`
+    ? `🏏 ${tournament.nameEn} LIVE: ${battingTeam?.name} ${liveState.score}/${liveState.wickets} (${oversText(liveState.oversCompleted, liveState.ballsInOver)}) vs ${liveOpponent?.name}. Watch: ${liveUrl}`
     : `Follow ${tournament.nameEn} live scores: ${liveUrl}`;
 
   const list = activeTab === 'live' ? matches.filter(m => m.status === 'live' || m.status === 'innings_break') : activeTab === 'upcoming' ? upcoming : done;
@@ -36,24 +37,28 @@ export function Home() {
   const legalBalls = liveState ? liveState.oversCompleted * 6 + liveState.ballsInOver : 0;
   const crr = liveState && legalBalls > 0 ? (liveState.score / (legalBalls / 6)).toFixed(2) : '0.00';
   const oversLimit = live && liveState ? effectiveOvers(live, liveState) : undefined;
+  const needed = liveState?.target ? Math.max(0, liveState.target - liveState.score) : 0;
 
   if (!ready) {
     return (
       <div className="stack">
         <div className="skeleton" style={{ height: 44, width: '60%' }} />
-        <div className="skeleton" style={{ height: 220 }} />
+        <div className="skeleton" style={{ height: 260, borderRadius: 24 }} />
         <div className="skeleton" style={{ height: 110 }} />
       </div>
     );
   }
 
   return (
-    <div className="stack" style={{ gap: 18 }}>
+    <div className="stack" style={{ gap: 20 }}>
       <div className="between" style={{ alignItems: 'flex-start' }}>
         <div style={{ minWidth: 0 }}>
-          <div className="eyebrow">{tournament.village || t('followTournament')}</div>
+          <div className="row" style={{ gap: 7, marginBottom: 6 }}>
+            <span className="eyebrow">{tournament.village || t('followTournament')}</span>
+            {live && <span className="dot red" aria-hidden="true" />}
+          </div>
           <h1 className="page-title">{lang === 'te' ? tournament.nameTe : tournament.nameEn}</h1>
-          <div className="tiny muted" style={{ marginTop: 4 }}>
+          <div className="tiny muted" style={{ marginTop: 5 }}>
             {analytics ? `${analytics.views.toLocaleString()} ${t('viewCount')} · ` : ''}{t('autoUpdates')}
           </div>
         </div>
@@ -66,18 +71,26 @@ export function Home() {
       </div>
 
       {live && liveState ? (
-        <section className="card hero stack" style={{ gap: 12 }} aria-label={t('liveScore')}>
+        <section className="card hero stack" style={{ gap: 13 }} aria-label={t('liveScore')}>
           <div className="between">
-            <div className="row">
+            <div className="row" style={{ flexWrap: 'wrap' }}>
               <StatusPill status={live.status} />
               <span className="tiny">{t('liveScore')} · {t('match')} {live.matchNumber}{live.venue ? ` · ${live.venue}` : ''}</span>
             </div>
             {liveState.lastUpdatedAt && <span className="tiny mono">{t('updated')} {new Date(liveState.lastUpdatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>}
           </div>
 
+          <div className="hero-matchup">
+            {battingTeam && <TeamCrest id={battingTeam.id} name={battingTeam.name} shortName={battingTeam.shortName} size="lg" />}
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div className="hero-team">{battingTeam?.name} <span className="hero-tag">{t('batting')}</span></div>
+              <div className="tiny">vs {liveOpponent?.name}</div>
+            </div>
+            {liveOpponent && <span className="hero-vs-badge">{liveOpponent.shortName}</span>}
+          </div>
+
           <div className="hero-scoreline">
-            <div style={{ minWidth: 0 }}>
-              <div className="hero-team">{getTeam(liveState.battingTeamId)?.name} <span className="hero-tag">{t('batting')}</span></div>
+            <div>
               <div className="score-big">{liveState.score}/{liveState.wickets}</div>
               <div className="small">{oversText(liveState.oversCompleted, liveState.ballsInOver, oversLimit)}</div>
             </div>
@@ -86,7 +99,7 @@ export function Home() {
                 <div className="tiny">{t('bowling')}</div>
                 <div className="hero-team-sm">{liveOpponent.name}</div>
                 {liveState.target ? (
-                  <div className="small" style={{ fontWeight: 800, marginTop: 6 }}>{t('need')} {Math.max(0, liveState.target - liveState.score)} {t('runs')}</div>
+                  <div className="small" style={{ fontWeight: 850, marginTop: 6, color: 'var(--lime)' }}>{t('need')} {needed} {t('runs')}</div>
                 ) : null}
               </div>
             )}
@@ -95,25 +108,34 @@ export function Home() {
           <div className="stat-strip" style={{ margin: '0' }}>
             <div className="stat"><div className="stat-val">{crr}</div><div className="stat-label">{t('runRate')}</div></div>
             <div className="stat"><div className="stat-val">{liveState.target ?? oversLimit ?? '—'}</div><div className="stat-label">{liveState.target ? t('target') : t('overs')}</div></div>
-            <div className="stat"><div className="stat-val">{liveState.target ? Math.max(0, liveState.target - liveState.score) : (oversLimit ? Math.max(0, oversLimit * 6 - legalBalls) : '—')}</div><div className="stat-label">{liveState.target ? t('need') : t('balls')}</div></div>
+            <div className="stat"><div className="stat-val">{liveState.target ? needed : (oversLimit ? Math.max(0, oversLimit * 6 - legalBalls) : '—')}</div><div className="stat-label">{liveState.target ? t('need') : t('balls')}</div></div>
           </div>
+
+          {liveState.target ? (
+            <div className="hero-chase">
+              <span>🎯 {t('target')} {liveState.target}</span>
+              <span>{t('need')} {needed} {t('runs')} · {Math.max(0, oversLimit ? oversLimit * 6 - legalBalls : 0)} {t('balls')}</span>
+            </div>
+          ) : null}
 
           {liveState.currentOverBalls.length > 0 && (
             <div>
-              <div className="tiny" style={{ marginBottom: 6 }}>{t('thisOver')}</div>
+              <div className="tiny" style={{ marginBottom: 7, fontWeight: 800, letterSpacing: '0.04em' }}>{t('thisOver')}</div>
               <div className="balls-row">{liveState.currentOverBalls.map((b, i) => <BallChip key={i} value={b} />)}</div>
             </div>
           )}
 
           {(liveState.striker || liveState.bowler) && (
-            <div className="hero-line">
-              {liveState.striker && <span>{liveState.striker.name}* {liveState.striker.runs}({liveState.striker.balls})</span>}
+            <div className="hero-line tiny">
+              {liveState.striker && <span><strong>{liveState.striker.name}</strong>* {liveState.striker.runs}({liveState.striker.balls})</span>}
               {liveState.nonStriker && <span> · {liveState.nonStriker.name} {liveState.nonStriker.runs}({liveState.nonStriker.balls})</span>}
               {liveState.bowler && <span> · {liveState.bowler.name} {liveState.bowler.wickets}-{liveState.bowler.runs}</span>}
             </div>
           )}
 
-          <Link className="btn btn-primary btn-block" to={withTournamentPath(`/m/${live.id}`, slug)}><Icon name="score" size={17} /> {t('viewDetails')}</Link>
+          <Link className="btn btn-primary btn-block" to={withTournamentPath(`/m/${live.id}`, slug)}>
+            <Icon name="score" size={17} /> {t('viewDetails')} <Icon name="arrow" size={16} />
+          </Link>
         </section>
       ) : null}
 
@@ -133,17 +155,20 @@ export function Home() {
             const a = getTeam(m.teamAId); const b = getTeam(m.teamBId);
             const isLive = m.status === 'live' || m.status === 'innings_break';
             return (
-              <Link key={m.id} to={withTournamentPath(`/m/${m.id}`, slug)} className="card match-card">
+              <Link key={m.id} to={withTournamentPath(`/m/${m.id}`, slug)} className={`card match-card${isLive ? ' is-live' : ''}`}>
                 <div className="between meta">
                   <span>{t('match')} {m.matchNumber} · {formatTime(m.scheduledAt)}{m.venue ? ` · ${m.venue}` : ''}</span>
                   <StatusPill status={m.status} />
                 </div>
-                <div className="between" style={{ alignItems: 'flex-start', gap: 10 }}>
-                  <div className="teams" style={{ margin: '6px 0 4px' }}>{a?.name} <span className="muted small">{t('vs')}</span> {b?.name}</div>
+                <div className="between" style={{ alignItems: 'center', gap: 10, marginTop: 8 }}>
+                  <div className="team-id" style={{ minWidth: 0 }}>
+                    <TeamCrest id={a?.id} name={a?.name} shortName={a?.shortName} />
+                    <div className="teams" style={{ margin: 0 }}>{a?.shortName || a?.name} <span className="muted small">{t('vs')}</span> {b?.shortName || b?.name}</div>
+                  </div>
                   {s && <div className="score-chip">{s.score}/{s.wickets} <span>({oversText(s.oversCompleted, s.ballsInOver, effectiveOvers(m, s))})</span></div>}
                 </div>
-                <div className="sub">
-                  {s ? `${getTeam(s.battingTeamId)?.shortName || getTeam(s.battingTeamId)?.name || t('batting')} ${t('batting')}` : `${m.oversLimit} ${t('overs')} · ${m.venue || t('ground')}`}
+                <div className="sub" style={{ marginTop: 7 }}>
+                  {s ? `${getTeam(s.battingTeamId)?.name || t('batting')} ${t('batting')}` : `${a?.name} ${t('vs')} ${b?.name}`}
                   {s?.target && isLive ? ` · ${t('target')} ${s.target}` : null}
                   {s?.resultTextEn && ['completed', 'abandoned', 'no_result'].includes(m.status) ? ` · ${lang === 'te' && s.resultTextTe ? s.resultTextTe : s.resultTextEn}` : null}
                 </div>
@@ -162,14 +187,23 @@ export function Home() {
           <table>
             <thead><tr><th>#</th><th>{t('teams')}</th><th className="num">{t('played')}</th><th className="num">{t('won')}</th><th className="num">{t('lost')}</th><th className="num">{t('tied')}</th><th className="num">{t('nrr')}</th><th className="num">{t('points')}</th></tr></thead>
             <tbody>
-              {[...points].sort((x, y) => y.points - x.points || y.nrr - x.nrr || y.won - x.won).map((r, i) => (
-                <tr key={r.teamId}>
-                  <td><span className="rank">{i + 1}</span></td>
-                  <td><strong>{getTeam(r.teamId)?.shortName}</strong> <span className="muted small">{getTeam(r.teamId)?.name}</span></td>
-                  <td className="num">{r.played}</td><td className="num">{r.won}</td><td className="num">{r.lost}</td><td className="num">{r.tied}</td>
-                  <td className="num">{r.nrr > 0 ? '+' : ''}{r.nrr.toFixed(3)}</td><td className="num" style={{ fontWeight: 850 }}>{r.points}</td>
-                </tr>
-              ))}
+              {[...points].sort((x, y) => y.points - x.points || y.nrr - x.nrr || y.won - x.won).map((r, i) => {
+                const team = getTeam(r.teamId);
+                return (
+                  <tr key={r.teamId}>
+                    <td><span className="rank">{i + 1}</span></td>
+                    <td>
+                      <div className="team-id">
+                        <TeamCrest id={team?.id} name={team?.name} shortName={team?.shortName} size="sm" />
+                        <strong>{team?.shortName}</strong> <span className="muted small">{team?.name}</span>
+                      </div>
+                    </td>
+                    <td className="num">{r.played}</td><td className="num">{r.won}</td><td className="num">{r.lost}</td><td className="num">{r.tied}</td>
+                    <td className="num" style={{ color: r.nrr > 0 ? 'var(--accent)' : r.nrr < 0 ? 'var(--red)' : undefined }}>{r.nrr > 0 ? '+' : ''}{r.nrr.toFixed(3)}</td>
+                    <td className="num" style={{ fontWeight: 850 }}>{r.points}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

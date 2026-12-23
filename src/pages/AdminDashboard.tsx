@@ -193,7 +193,7 @@ export function AdminDashboard() {
                 <div key={inv.email} className="between" style={{ padding: '8px 0', borderBottom: '1px solid var(--line)' }}>
                   <div style={{ minWidth: 0 }}>
                     <div className="small" style={{ fontWeight: 750, overflowWrap: 'anywhere' }}>{inv.label || inv.email}</div>
-                    <div className="tiny muted">{inv.email} · <span style={{ color: inv.active ? 'var(--green)' : 'var(--red)' }}>{inv.active ? t('active') : t('revoked')}</span></div>
+                    <div className="tiny muted">{inv.email} · <span style={{ color: inv.active ? 'var(--accent)' : 'var(--red)' }}>{inv.active ? t('active') : t('revoked')}</span></div>
                   </div>
                   <div className="toolbar">
                     <button className="btn small" disabled={inviteBusy} onClick={() => void toggleInvite(inv)}>{inv.active ? t('revoke') : t('reinvite')}</button>

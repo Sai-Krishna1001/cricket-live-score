@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore, withTournamentPath } from '../lib/store';
 import { effectiveOvers } from '../lib/scoring';
-import { BallChip, StatusPill, copyText, formatTime, oversText, shareWhatsApp } from '../components/ScoreBits';
+import { BallChip, StatusPill, TeamCrest, copyText, formatTime, oversText, shareWhatsApp } from '../components/ScoreBits';
 import { Icon } from '../components/Icon';
 
 export function MatchLive() {
@@ -55,7 +55,14 @@ export function MatchLive() {
           {analytics?.popular?.[match.id] ? <span className="tiny">{analytics.popular[match.id].toLocaleString()} {t('viewCount')}</span> : null}
         </div>
         <div className="tiny">{tournament.nameEn} · {match.venue || t('ground')}</div>
-        <h1 className="page-title" style={{ fontSize: 18 }}>{a?.name} {t('vs')} {b?.name}</h1>
+        <div className="hero-matchup">
+          {a && <TeamCrest id={a.id} name={a.name} shortName={a.shortName} size="lg" />}
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <h1 className="page-title" style={{ fontSize: 17 }}>{a?.name}</h1>
+            <div className="tiny">{t('vs')} {b?.name}</div>
+          </div>
+          {b && <TeamCrest id={b.id} name={b.name} shortName={b.shortName} size="lg" />}
+        </div>
 
         {state ? (
           <>
@@ -93,6 +100,13 @@ export function MatchLive() {
               <div className="stat"><div className="stat-val">{ballsLeft}</div><div className="stat-label">{t('balls')}</div></div>
             </div>
 
+            {state.innings === 2 && state.target ? (
+              <div className="hero-chase">
+                <span>🎯 {t('target')} {state.target}</span>
+                <span>{t('need')} {needed} {t('runs')} · {ballsLeft} {t('balls')}</span>
+              </div>
+            ) : null}
+
             <div>
               <div className="between tiny" style={{ marginBottom: 6 }}>
                 <span>{t('thisOver')}</span>
@@ -124,7 +138,7 @@ export function MatchLive() {
       {state && (
         <div className="two-col">
           <section className="card stack" style={{ gap: 8 }}>
-            <h2 className="section-title">{batting?.name} · {t('batting')}</h2>
+            <h2 className="section-title"><span className="row" style={{ gap: 8 }}>{batting && <TeamCrest id={batting.id} name={batting.name} shortName={batting.shortName} size="sm" />} {batting?.name} · {t('batting')}</span></h2>
             <div className="table-wrap">
               <table>
                 <thead><tr><th>{t('batsman')}</th><th className="num">R</th><th className="num">B</th><th className="num">4s</th><th className="num">6s</th></tr></thead>
@@ -151,7 +165,7 @@ export function MatchLive() {
           </section>
 
           <section className="card stack" style={{ gap: 8 }}>
-            <h2 className="section-title">{bowling?.name} · {t('bowling')}</h2>
+            <h2 className="section-title"><span className="row" style={{ gap: 8 }}>{bowling && <TeamCrest id={bowling.id} name={bowling.name} shortName={bowling.shortName} size="sm" />} {bowling?.name} · {t('bowling')}</span></h2>
             <div className="table-wrap">
               <table>
                 <thead><tr><th>{t('bowler')}</th><th className="num">O</th><th className="num">M</th><th className="num">R</th><th className="num">W</th></tr></thead>

@@ -309,7 +309,7 @@ export function ScorerConsole() {
   return (
     <div className="stack scorer-page" style={{ gap: 12 }}>
       {/* Live scoreboard & ball timeline */}
-      <div className="card stack" style={{ gap: 8, padding: 14 }}>
+      <div className="card scoreboard stack" style={{ gap: 8, padding: 14 }}>
         <div className="between">
           <div className="eyebrow">{t('match')} {match.matchNumber}{match.venue ? ` · ${match.venue}` : ''}</div>
           {syncState === 'error' ? (
@@ -328,7 +328,7 @@ export function ScorerConsole() {
           </div>
           {state.innings === 2 && runsNeeded > 0 && !finished && (
             <div style={{ textAlign: 'right' }}>
-              <div className="score-mid" style={{ color: 'var(--green)' }}>{runsNeeded}</div>
+              <div className="score-mid" style={{ color: 'var(--lime)' }}>{runsNeeded}</div>
               <div className="tiny muted">{t('need')} · {ballsRemaining} {t('balls')}</div>
             </div>
           )}

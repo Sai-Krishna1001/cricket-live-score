@@ -1,4 +1,4 @@
-type IconName = 'ball' | 'menu' | 'share' | 'back' | 'home' | 'score' | 'admin' | 'plus' | 'copy' | 'refresh';
+type IconName = 'ball' | 'menu' | 'share' | 'back' | 'home' | 'score' | 'admin' | 'plus' | 'copy' | 'refresh' | 'arrow';
 
 const paths: Record<IconName, string> = {
   ball: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 0c2.5 2.4 4 5.4 4 10s-1.5 7.6-4 10m0-20C9.5 4.4 8 7.4 8 12s1.5 7.6 4 10M2.5 9h19M2.5 15h19',
@@ -11,6 +11,7 @@ const paths: Record<IconName, string> = {
   plus: 'M12 5v14M5 12h14',
   copy: 'M9 9h10v11H9zM5 15V4h10',
   refresh: 'M20 11a8 8 0 1 0-2.3 6M20 4v7h-7',
+  arrow: 'M5 12h14m0 0-5.5-5.5M19 12l-5.5 5.5',
 };
 
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {

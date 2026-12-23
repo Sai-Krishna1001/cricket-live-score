@@ -24,6 +24,18 @@ export function BallChip({ value }: { value: string }) {
   return <span className={cls}>{value}</span>;
 }
 
+const CREST_COLORS = ['#0F5C4A', '#1D4E7A', '#7C3A52', '#7A4B12', '#433874', '#245B45', '#31546B', '#6B3F2A'];
+
+export function TeamCrest({ name, shortName, id, size = '' }: { name?: string; shortName?: string; id?: string; size?: 'sm' | 'lg' | '' }) {
+  const label = (shortName || name || '?').trim();
+  const letters = label.replace(/[^\p{L}\p{N}]/gu, '');
+  const initials = (letters.slice(0, 2) || label.slice(0, 2) || '?').toUpperCase();
+  let hash = 0;
+  for (const ch of `${id || ''}${label}`) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  const color = CREST_COLORS[hash % CREST_COLORS.length];
+  return <span className={`crest ${size}`.trim()} style={{ background: color }} aria-hidden="true">{initials}</span>;
+}
+
 export function oversText(oversCompleted: number, ballsInOver: number, limit?: number) {
   return `${oversCompleted}.${ballsInOver}${limit ? ` / ${limit}` : ''} ov`;
 }
