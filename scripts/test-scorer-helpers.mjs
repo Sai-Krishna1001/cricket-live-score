@@ -217,9 +217,12 @@ test('viewer scoreboard clearly labels both batters and the bowler, with accurat
   const scorecard = readFileSync(new URL('../src/lib/scorecard.ts', import.meta.url), 'utf8');
   const scoring = readFileSync(new URL('../src/lib/scoring.ts', import.meta.url), 'utf8');
   const firebase = readFileSync(new URL('../src/lib/firebase.ts', import.meta.url), 'utf8');
-  assert.match(matchLive, /\{t\('striker'\)\} · \{t\('batsman'\)\}/);
-  assert.match(matchLive, /\{t\('nonStriker'\)\} · \{t\('batsman'\)\}/);
-  assert.match(matchLive, /\{t\('bowler'\)\}/);
+  assert.match(matchLive, /<span className="eyebrow">\{t\('striker'\)\}<\/span>/);
+  assert.match(matchLive, /<span className="eyebrow">\{t\('nonStriker'\)\}<\/span>/);
+  assert.match(matchLive, /<span className="eyebrow">\{t\('bowler'\)\}<\/span>/);
+  const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+  assert.ok(css.includes('.crease-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));'), 'crease strip must stay one row with 3 columns');
+  assert.ok(!/\.crease-strip \{ grid-template-columns: 1fr/.test(css), 'crease strip must never collapse into multiple rows');
   assert.ok(matchLive.includes('displayBattingCard(state)') && matchLive.includes('displayBowlingCard(state)'));
   assert.ok(
     matchLive.indexOf('className="crease-strip"') < matchLive.indexOf('className="stat-strip"')

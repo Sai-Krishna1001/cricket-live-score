@@ -80,16 +80,16 @@ export function MatchLive() {
           <>
             <div className="crease-strip" aria-label={`${t('batsman')} / ${t('bowler')}`}>
               <div className="crease-player">
-                <span className="eyebrow">{t('striker')} · {t('batsman')}</span>
                 <strong>{state.striker?.name ?? '—'} <span className="mono">{state.striker ? `${state.striker.runs}(${state.striker.balls})*` : ''}</span></strong>
+                <span className="eyebrow">{t('striker')}</span>
               </div>
               <div className="crease-player">
-                <span className="eyebrow">{t('nonStriker')} · {t('batsman')}</span>
                 <strong>{state.nonStriker?.name ?? '—'} <span className="mono">{state.nonStriker ? `${state.nonStriker.runs}(${state.nonStriker.balls})` : ''}</span></strong>
+                <span className="eyebrow">{t('nonStriker')}</span>
               </div>
               <div className="crease-player">
-                <span className="eyebrow">{t('bowler')}</span>
                 <strong>{state.bowler?.name ?? '—'} <span className="mono">{state.bowler ? `${state.bowler.overs}.${state.bowler.balls}-${state.bowler.runs}-${state.bowler.wickets}` : ''}</span></strong>
+                <span className="eyebrow">{t('bowler')}</span>
               </div>
             </div>
 
