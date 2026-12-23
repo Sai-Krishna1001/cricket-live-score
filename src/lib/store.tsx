@@ -1,14 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  collection, doc, getDoc, increment, onSnapshot, serverTimestamp, setDoc, writeBatch,
+  collection, doc, getDoc, getDocs, increment, onSnapshot, serverTimestamp, setDoc, writeBatch,
 } from 'firebase/firestore';
+import { getAuth } from 'firebase/auth';
 import { useLocation } from 'react-router-dom';
 import { matches as seedMatches, matchStates as seedStates, players as seedPlayers, teams as seedTeams, tournament as seedTournament } from '../data/seed';
 import type { Match, MatchState, Player, PointsRow, Team, Tournament } from './types';
-import { db, hasFirebase } from './firebase';
+import { app, db, hasFirebase } from './firebase';
 import { calcPoints } from './cricket';
 import { makePin, slugify, uid } from './id';
-import { useAuth } from './auth';
+import { friendlyAuthError, useAuth } from './auth';
 
 export type DB = {
   tournament: Tournament;
@@ -238,7 +239,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [docId, setDocId] = useState(slug);
   const [meta, setMeta] = useState<MetaDoc | null>(null);
   const [states, setStates] = useState<Record<string, MatchState>>({});
-  const [dbState, setDbState] = useState<DB>(loadLocal);
+  const [dbState, setDbState] = useState<DB>(() => hasFirebase ? seedDb() : loadLocal());
   const [ready, setReady] = useState(!hasFirebase);
   const [syncState, setSyncState] = useState<'ok' | 'saving' | 'error'>(hasFirebase ? 'saving' : 'ok');
   const [syncError, setSyncError] = useState('');
@@ -257,8 +258,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const needsAllStates = /^\/admin/.test(path) || /^\/score\//.test(path);
   const needsStates = Boolean(matchPageId || consolePageId || needsAllStates);
 
+  const activeUser = user ?? (app ? getAuth(app).currentUser : null);
   const canWrite = !hasFirebase || !db || !dbState.tournament.ownerUid
-    || Boolean(user && (user.uid === dbState.tournament.ownerUid || (dbState.tournament.ownerEmail && user.email === dbState.tournament.ownerEmail)));
+    || Boolean(activeUser && (activeUser.uid === dbState.tournament.ownerUid || (dbState.tournament.ownerEmail && activeUser.email === dbState.tournament.ownerEmail)));
 
   const flush = useCallback(async (force = false) => {
     if (!hasFirebase || !db) return;
@@ -444,15 +446,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   function retrySync() { void flush(true).catch(() => {}); }
 
   async function createTournament(name: string, preferredSlug?: string) {
-    if (hasFirebase && db && !user) throw new Error('Sign in or create an owner account first.');
+    const liveUser = app ? getAuth(app).currentUser : user;
+    if (hasFirebase && db && !liveUser) throw new Error('Sign in or create an owner account first.');
+    const rawSlug = (preferredSlug || name).trim();
+    if (!/[a-z0-9]/i.test(rawSlug)) throw new Error('Choose a tournament link name with letters or numbers.');
+    const nextSlug = slugify(rawSlug);
+    if (!nextSlug || nextSlug === 'default') throw new Error('Choose a different tournament link name.');
     const fresh = createFreshDb(name);
-    fresh.tournament.ownerUid = user?.uid;
-    fresh.tournament.ownerEmail = user?.email ?? undefined;
-    const nextSlug = slugify(preferredSlug || fresh.tournament.slug || fresh.tournament.nameEn);
+    fresh.tournament.slug = nextSlug;
+    fresh.tournament.ownerUid = liveUser?.uid ?? user?.uid;
+    fresh.tournament.ownerEmail = liveUser?.email ?? user?.email ?? undefined;
     if (hasFirebase && db) {
-      const existing = await getDoc(doc(db, 'tournaments', nextSlug));
-      if (existing.exists()) throw new Error(`Link "${nextSlug}" is already taken. Choose another link name.`);
-      await setDoc(doc(db, 'tournaments', nextSlug), { ...toMeta(fresh), updatedAt: serverTimestamp() }, { merge: true });
+      try {
+        const existing = await getDoc(doc(db, 'tournaments', nextSlug));
+        if (existing.exists()) throw new Error(`Link "${nextSlug}" is already taken. Try a different link name.`);
+        await setDoc(doc(db, 'tournaments', nextSlug), { ...toMeta(fresh), updatedAt: serverTimestamp() }, { merge: true });
+      } catch (e) {
+        throw new Error(friendlyAuthError(e));
+      }
     } else {
       setDbState(fresh);
       saveLocal(fresh);
@@ -503,12 +514,43 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (kept.has(id)) acc[id] = dbState.states[id];
         return acc;
       }, {});
-      const nextSlug = slugify(tournament.slug || tournament.nameEn || slug);
-      const next = normalizeDb({ ...dbState, tournament: { ...tournament, slug: nextSlug }, teams: nextTeams, players: nextPlayers, matches: sorted, states });
+      const rawSlug = (tournament.slug || tournament.nameEn || slug).trim();
+      if (!/[a-z0-9]/i.test(rawSlug)) throw new Error('Choose a tournament link name with letters or numbers.');
+      const nextSlug = slugify(rawSlug);
+      if (!nextSlug || nextSlug === 'default') throw new Error('Choose a different tournament link name.');
+      const next = normalizeDb({
+        ...dbState,
+        tournament: {
+          ...tournament,
+          slug: nextSlug,
+          ownerUid: dbState.tournament.ownerUid ?? activeUser?.uid,
+          ownerEmail: dbState.tournament.ownerEmail ?? activeUser?.email ?? undefined,
+        },
+        teams: nextTeams,
+        players: nextPlayers,
+        matches: sorted,
+        states,
+      });
       if (hasFirebase && db && nextSlug !== docId) {
-        await setDoc(doc(db, 'tournaments', nextSlug), { ...toMeta(next), updatedAt: serverTimestamp() }, { merge: true });
-        for (const [id, state] of Object.entries(next.states)) {
-          await setDoc(doc(db, 'tournaments', nextSlug, 'states', id), state, { merge: true });
+        try {
+          const existing = await getDoc(doc(db, 'tournaments', nextSlug));
+          if (existing.exists()) throw new Error(`Link "${nextSlug}" is already taken. Try a different link name.`);
+          await setDoc(doc(db, 'tournaments', nextSlug), { ...toMeta(next), updatedAt: serverTimestamp() }, { merge: true });
+          for (const [id, state] of Object.entries(next.states)) {
+            await setDoc(doc(db, 'tournaments', nextSlug, 'states', id), state, { merge: true });
+          }
+          // Clean up the old link once the new one is live (Firestore does not cascade subcollections).
+          if (docId !== 'default' && dbState.tournament.ownerUid) {
+            try {
+              const oldStates = await getDocs(collection(db, 'tournaments', docId, 'states'));
+              const cleanup = writeBatch(db);
+              oldStates.forEach(s => cleanup.delete(s.ref));
+              cleanup.delete(doc(db, 'tournaments', docId));
+              await cleanup.commit();
+            } catch { /* new link is already saved; old cleanup is best effort */ }
+          }
+        } catch (e) {
+          throw new Error(friendlyAuthError(e));
         }
         setDbState(next);
         setDocId(nextSlug);

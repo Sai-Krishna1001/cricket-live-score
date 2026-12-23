@@ -1,5 +1,5 @@
 import { initializeApp, getApps } from 'firebase/app';
-import { getFirestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore } from 'firebase/firestore';
 
 const config = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -13,4 +13,16 @@ const config = {
 export const hasFirebase = Boolean(config.apiKey && config.projectId && config.appId);
 
 export const app = hasFirebase ? (getApps()[0] ?? initializeApp(config)) : null;
-export const db = app ? getFirestore(app) : null;
+
+// Optional fields (ownerUid, resultTextTe, target, ...) are undefined on new docs.
+// Ignore them so Firestore writes never fail with "Unsupported field value: undefined".
+function connectFirestore() {
+  if (!app) return null;
+  try {
+    return initializeFirestore(app, { ignoreUndefinedProperties: true });
+  } catch {
+    return getFirestore(app);
+  }
+}
+
+export const db = connectFirestore();

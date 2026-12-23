@@ -1,4 +1,4 @@
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Route, Routes, useParams } from 'react-router-dom';
 import { I18nProvider } from './lib/i18n';
 import { AuthProvider } from './lib/auth';
 import { StoreProvider } from './lib/store';
@@ -41,13 +41,19 @@ function AppRoutes() {
   );
 }
 
+function TournamentStore() {
+  const { slug = 'default' } = useParams();
+  // Remount on slug change so pending writes never land in another tournament.
+  return <StoreProvider key={slug}><AppRoutes /></StoreProvider>;
+}
+
 export default function App() {
   return (
     <I18nProvider>
       <AuthProvider>
         <BrowserRouter>
         <Routes>
-          <Route path="/t/:slug/*" element={<StoreProvider><AppRoutes /></StoreProvider>} />
+          <Route path="/t/:slug/*" element={<TournamentStore />} />
           <Route path="/*" element={<StoreProvider><AppRoutes /></StoreProvider>} />
         </Routes>
         </BrowserRouter>

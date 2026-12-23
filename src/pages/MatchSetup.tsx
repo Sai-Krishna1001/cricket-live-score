@@ -12,7 +12,7 @@ export function MatchSetup() {
   const { id } = useParams();
   const nav = useNavigate();
   const { t } = useI18n();
-  const { getMatch, getTeam, players, updateMatchAndState, slug, canWrite } = useStore();
+  const { getMatch, getTeam, players, updateMatchAndState, slug, canWrite, ready } = useStore();
   const match = getMatch(id);
   const authed = id ? (sessionStorage.getItem(`scorer:${slug}:${id}`) === '1' || sessionStorage.getItem(`scorer:${id}`) === '1') : false;
   const a = getTeam(match?.teamAId);
@@ -33,6 +33,7 @@ export function MatchSetup() {
   const [bowlerNew, setBowlerNew] = useState('');
   const [error, setError] = useState('');
 
+  if (!ready) return <div className="card">{t('syncing')}</div>;
   if (!match || !a || !b) return <div className="card">Match not found.</div>;
 
   const other = (teamId: string) => teamId === match.teamAId ? match.teamBId : match.teamAId;

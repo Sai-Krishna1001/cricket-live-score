@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
+import { friendlyAuthError } from '../lib/auth';
 import { useStore, withTournamentPath } from '../lib/store';
 import { slugify, uid } from '../lib/id';
 import { StatusPill, formatTime } from '../components/ScoreBits';
@@ -58,7 +59,7 @@ export function AdminSetup() {
   const nav = useNavigate();
   const store = useStore();
   const { slug } = store;
-  const authed = sessionStorage.getItem(`admin:${slug}`) === '1';
+  const authed = sessionStorage.getItem(`admin:${slug}`) === '1' || Boolean(store.tournament.ownerUid && store.canWrite);
   const [step, setStep] = useState<Step>(0);
   const [initialized, setInitialized] = useState(false);
   const [draft, setDraft] = useState<SetupDraft>({
@@ -95,6 +96,7 @@ export function AdminSetup() {
     setInitialized(true);
   }, [store.ready, initialized, store.tournament, store.teams, store.players, store.matches]);
 
+  if (!store.ready) return <div className="card stack">{t('syncing')}</div>;
   if (!store.canWrite) {
     return <div className="card stack"><div>{t('readOnlyHint')}</div><Link className="btn btn-primary" to={withTournamentPath('/admin', slug)}>{t('login')}</Link></div>;
   }
@@ -159,6 +161,7 @@ export function AdminSetup() {
   }
 
   function generateFixtures() {
+    if (draft.teams.length < 2) { setFlash({ text: t('needTeams'), ok: false }); return; }
     if (draft.matches.length > 0 && !window.confirm(t('regenerateConfirm'))) return;
     const count = Math.max(1, Math.min(100, Math.floor(matchCount) || 1));
     const start = fromLocalInput(firstTime);
@@ -179,6 +182,7 @@ export function AdminSetup() {
   }
 
   function addMatch() {
+    if (draft.teams.length < 2) { setFlash({ text: t('needTeams'), ok: false }); return; }
     const last = draft.matches[draft.matches.length - 1];
     const start = last ? shift(last.scheduledAt, Math.max(5, Math.floor(gap) || 45)) : fromLocalInput(firstTime);
     const next: Match = {
@@ -197,6 +201,10 @@ export function AdminSetup() {
   }
 
   function stepError(s: Step): string {
+    if (s === 0) {
+      if (!draft.defaultPin.trim()) return 'Enter a scorer PIN.';
+      if (!(Number(draft.tournament.oversPerMatch) >= 1)) return 'Enter overs per match (at least 1).';
+    }
     if (s === 1) {
       if (draft.teams.length < 2) return t('needTeams');
       if (draft.teams.some(x => draft.players.filter(p => p.teamId === x.id).length < 2)) return t('needPlayers');
@@ -204,6 +212,8 @@ export function AdminSetup() {
     if (s === 2) {
       if (draft.matches.length === 0) return t('needMatches');
       if (draft.matches.some(m => !m.teamAId || !m.teamBId || m.teamAId === m.teamBId)) return t('invalidFixture');
+      if (draft.matches.some(m => !(Number(m.oversLimit) >= 1))) return 'Every match needs at least 1 over.';
+      if (draft.matches.some(m => !m.scorerPin.trim())) return 'Every match needs a scorer PIN.';
     }
     return '';
   }
@@ -224,6 +234,10 @@ export function AdminSetup() {
       return prev && (prev.teamAId !== m.teamAId || prev.teamBId !== m.teamBId || prev.oversLimit !== m.oversLimit);
     });
     if (liveConflict) { setFlash({ text: 'A live match cannot change teams or overs while scoring. Finish the match first.', ok: false }); return; }
+    if (store.matches.some(m => (m.status === 'live' || m.status === 'innings_break') && !draft.matches.some(d => d.id === m.id))) {
+      setFlash({ text: 'Finish a live match before removing it from fixtures.', ok: false });
+      return;
+    }
     const nextSlug = slugify(draft.tournament.slug || draft.tournament.nameEn || slug);
     try {
       const savedSlug = await store.applySetup({
@@ -236,7 +250,7 @@ export function AdminSetup() {
       setFlash({ text: t('setupSaved'), ok: true });
       nav(withTournamentPath('/admin/dashboard', savedSlug));
     } catch (e) {
-      setFlash({ text: e instanceof Error ? e.message : String(e), ok: false });
+      setFlash({ text: friendlyAuthError(e), ok: false });
     }
   }
 
@@ -274,7 +288,9 @@ export function AdminSetup() {
             <div className="field"><label>{t('defaultOvers')}</label><input type="number" min={1} max={50} value={draft.tournament.oversPerMatch} onChange={e => patchTournament({ oversPerMatch: Number(e.target.value) })} /></div>
             <div className="field"><label>{t('venue')}</label><input value={draft.defaultVenue} onChange={e => setDraft(d => ({ ...d, defaultVenue: e.target.value }))} /></div>
             <div className="field"><label>{t('scorerPin')}</label><input inputMode="numeric" value={draft.defaultPin} onChange={e => setDraft(d => ({ ...d, defaultPin: e.target.value }))} /></div>
-            <div className="field"><label>{t('adminPinLabel')}</label><input inputMode="numeric" value={draft.tournament.adminPin || ''} onChange={e => patchTournament({ adminPin: e.target.value })} /></div>
+            {!store.tournament.ownerEmail && (
+              <div className="field"><label>{t('adminPinLabel')}</label><input inputMode="numeric" value={draft.tournament.adminPin || ''} onChange={e => patchTournament({ adminPin: e.target.value })} /></div>
+            )}
             <div className="field"><label>{t('slugLabel')}</label><input value={draft.tournament.slug || ''} onChange={e => patchTournament({ slug: slugify(e.target.value) })} /></div>
           </div>
           <div className="divider" style={{ margin: '4px 0' }} />
@@ -284,6 +300,7 @@ export function AdminSetup() {
             <div className="field"><label>{t('pointsTie')}</label><input type="number" value={draft.tournament.pointsTie} onChange={e => patchTournament({ pointsTie: Number(e.target.value) })} /></div>
             <div className="field"><label>{t('pointsLoss')}</label><input type="number" value={draft.tournament.pointsLoss} onChange={e => patchTournament({ pointsLoss: Number(e.target.value) })} /></div>
           </div>
+          {store.tournament.ownerEmail && <div className="tiny muted">{t('ownerLoginHint')} ({store.tournament.ownerEmail})</div>}
           <button className="btn btn-primary btn-block" type="submit">{t('nextStep')}</button>
         </form>
       )}

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore, withTournamentPath } from '../lib/store';
-import { useAuth } from '../lib/auth';
+import { friendlyAuthError, useAuth } from '../lib/auth';
 import { clearFailures, lockSeconds, recordFailure } from '../lib/rateLimit';
 import { Icon } from '../components/Icon';
 
@@ -29,18 +29,23 @@ export function ScorerEntry() {
     const wait = lockSeconds(scope);
     if (wait > 0) { setErr(`${t('tooManyAttempts')} ${wait}s`); setBusy(false); return; }
     try {
-      if (!m) return;
-      if (pin.trim() !== m.scorerPin) {
+      if (!m) throw new Error('Select a match first.');
+      if (!pin.trim() || pin.trim() !== m.scorerPin) {
         const locked = recordFailure(scope);
         setErr(locked > 0 ? `${t('tooManyAttempts')} ${locked}s` : t('wrongPin'));
         return;
       }
-      if (hasOwner && !canWrite) await signIn(email, password);
+      if (hasOwner && !canWrite) {
+        const signed = await signIn(email, password);
+        const ownerMatches = (!tournament.ownerEmail || signed.email?.toLowerCase() === tournament.ownerEmail.toLowerCase())
+          && (!tournament.ownerUid || signed.uid === tournament.ownerUid);
+        if (!ownerMatches) throw new Error('This account does not own this tournament.');
+      }
       clearFailures(scope);
       sessionStorage.setItem(`scorer:${slug}:${m.id}`, '1');
       nav(withTournamentPath(m.status === 'upcoming' ? `/score/${m.id}/setup` : `/score/${m.id}/console`, slug));
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(friendlyAuthError(error));
     }
     setBusy(false);
   }

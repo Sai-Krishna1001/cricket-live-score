@@ -17,8 +17,8 @@ const RESULT_KINDS: { value: ResultKind; en: string; te: string }[] = [
 
 export function AdminDashboard() {
   const { t, lang } = useI18n();
-  const { tournament, teams, players, matches, getTeam, getState, updateMatchAndState, setState, resetDemo, slug, canWrite } = useStore();
-  const authed = sessionStorage.getItem(`admin:${slug}`) === '1';
+  const { tournament, teams, players, matches, getTeam, getState, updateMatchAndState, setState, resetDemo, slug, canWrite, ready } = useStore();
+  const authed = sessionStorage.getItem(`admin:${slug}`) === '1' || Boolean(tournament.ownerUid && canWrite);
 
   const [showPins, setShowPins] = useState(false);
   const [selectedMatchId, setSelectedMatchId] = useState(matches[0]?.id ?? '');
@@ -33,6 +33,7 @@ export function AdminDashboard() {
   const [notice, setNotice] = useState('');
   const [resetText, setResetText] = useState('');
 
+  if (!ready) return <div className="card stack">{t('syncing')}</div>;
   if (!canWrite) return <div className="card stack"><div>{t('readOnlyHint')}</div><Link className="btn btn-primary" to={withTournamentPath('/admin', slug)}>{t('login')}</Link></div>;
   if (!authed) return <div className="card stack"><div>{t('adminOnly')}</div><Link className="btn btn-primary" to={withTournamentPath('/admin', slug)}>{t('login')}</Link></div>;
 

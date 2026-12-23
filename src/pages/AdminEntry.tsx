@@ -1,15 +1,15 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore, withTournamentPath } from '../lib/store';
-import { useAuth } from '../lib/auth';
+import { friendlyAuthError, useAuth } from '../lib/auth';
 import { clearFailures, lockSeconds, recordFailure } from '../lib/rateLimit';
 import { Icon } from '../components/Icon';
 
 export function AdminEntry() {
   const { t } = useI18n();
   const { tournament, slug, canWrite } = useStore();
-  const { signIn } = useAuth();
+  const { signIn, signOutUser } = useAuth();
   const nav = useNavigate();
   const [pin, setPin] = useState('');
   const [email, setEmail] = useState('');
@@ -27,7 +27,16 @@ export function AdminEntry() {
     if (wait > 0) { setErr(`${t('tooManyAttempts')} ${wait}s`); setBusy(false); return; }
     try {
       if (hasOwner) {
-        await signIn(email, password);
+        if (tournament.ownerEmail && email.trim().toLowerCase() !== tournament.ownerEmail.toLowerCase()) {
+          throw new Error(`Use the owner email for this tournament (${tournament.ownerEmail}).`);
+        }
+        const signed = await signIn(email, password);
+        const ownerMatches = (!tournament.ownerEmail || signed.email?.toLowerCase() === tournament.ownerEmail.toLowerCase())
+          && (!tournament.ownerUid || signed.uid === tournament.ownerUid);
+        if (!ownerMatches) {
+          await signOutUser();
+          throw new Error('This account does not own this tournament.');
+        }
         clearFailures(scope);
         sessionStorage.setItem(`admin:${slug}`, '1');
         nav(withTournamentPath('/admin/dashboard', slug));
@@ -40,9 +49,14 @@ export function AdminEntry() {
         setErr(locked > 0 ? `${t('tooManyAttempts')} ${locked}s` : t('wrongPin'));
       }
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(friendlyAuthError(error));
     }
     setBusy(false);
+  }
+
+  if (hasOwner && canWrite) {
+    sessionStorage.setItem(`admin:${slug}`, '1');
+    return <Navigate to={withTournamentPath('/admin/dashboard', slug)} replace />;
   }
 
   return (

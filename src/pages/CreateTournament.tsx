@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore, withTournamentPath } from '../lib/store';
-import { useAuth } from '../lib/auth';
+import { friendlyAuthError, useAuth } from '../lib/auth';
 import { slugify } from '../lib/id';
 import { Icon } from '../components/Icon';
 
@@ -29,11 +29,13 @@ export function CreateTournament() {
         else await signIn(email, password);
       }
       if (name.trim().length < 2) throw new Error('Enter a tournament name');
-      const s = slugify(slug.trim() || name);
-      const created = await createTournament(name.trim(), s);
+      const rawSlug = slug.trim() || name;
+      if (!/[a-z0-9]/i.test(rawSlug)) throw new Error('Enter a tournament link name with letters or numbers.');
+      const created = await createTournament(name.trim(), rawSlug);
+      sessionStorage.setItem(`admin:${created}`, '1');
       nav(withTournamentPath('/admin/setup', created));
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(friendlyAuthError(error));
       setBusy(false);
     }
   }
