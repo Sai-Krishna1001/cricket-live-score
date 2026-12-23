@@ -54,7 +54,7 @@ export function Home() {
       <div className="between" style={{ alignItems: 'flex-start' }}>
         <div style={{ minWidth: 0 }}>
           <div className="row" style={{ gap: 7, marginBottom: 6 }}>
-            <span className="eyebrow">{tournament.village || t('followTournament')}</span>
+            <span className="eyebrow">{tournament.kind === 'match' ? t('individualMatch') : (tournament.village || t('followTournament'))}</span>
             {live && <span className="dot red" aria-hidden="true" />}
           </div>
           <h1 className="page-title">{lang === 'te' ? tournament.nameTe : tournament.nameEn}</h1>

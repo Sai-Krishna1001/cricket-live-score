@@ -29,6 +29,9 @@ export function Layout() {
   const setup = withTournamentPath('/admin/setup', slug);
   const active = (path: string) => location.pathname.replace(/\/$/, '') === path.replace(/\/$/, '') ? 'active' : '';
   const showCreate = !authEnabled || (authReady && Boolean(user));
+  const showSignIn = authEnabled && authReady && !user;
+  const parts = location.pathname.split('/').filter(Boolean);
+  const signInPath = parts[0] === 't' && parts[1] ? `/t/${encodeURIComponent(parts[1])}/signin` : '/signin';
   const title = lang === 'te' ? tournament.nameTe : tournament.nameEn;
   const followText = `🏏 Follow ${tournament.nameEn} live scores: ${window.location.origin}${home}`;
 
@@ -48,6 +51,7 @@ export function Layout() {
               <Link className={`btn small ${active(home)}`} to={home}>{t('home')}</Link>
               <button className="btn small" onClick={() => shareWhatsApp(followText)}><Icon name="share" size={15} /> {t('share')}</button>
               {isAdmin && <Link className="btn small" to={admin}>{t('admin')}</Link>}
+              {showSignIn && <Link className="btn small" to={signInPath}>{t('signIn')}</Link>}
             </nav>
             <div className="lang-toggle" aria-label="Language">
               <button className={lang === 'en' ? 'active' : ''} onClick={() => setLang('en')}>EN</button>
@@ -61,8 +65,10 @@ export function Layout() {
                 <nav className="menu-sheet" onClick={() => setMenuOpen(false)}>
                   <Link to={home} className={active(home)}><Icon name="home" size={17} /> {t('home')}</Link>
                   <button type="button" onClick={() => shareWhatsApp(followText)}><Icon name="share" size={17} /> {t('shareWhatsApp')}</button>
+                  {showSignIn && <div className="menu-sep" />}
+                  {showSignIn && <Link to={signInPath} className={active(signInPath)}><Icon name="admin" size={17} /> {t('signIn')} / {t('createAccount')}</Link>}
                   {showCreate && <div className="menu-sep" />}
-                  {showCreate && <Link to="/new" className={active('/new')}><Icon name="plus" size={17} /> {t('createTournament')}</Link>}
+                  {showCreate && <Link to="/new/tournament" className={active('/new/tournament')}><Icon name="plus" size={17} /> {t('createTournament')}</Link>}
                   {showCreate && <Link to="/new/match" className={active('/new/match')}><Icon name="score" size={17} /> {t('createMatch')}</Link>}
                   {canWrite && <div className="menu-sep" />}
                   {canWrite && <Link to={scorer} className={active(scorer)}><Icon name="score" size={17} /> {t('scorer')}</Link>}

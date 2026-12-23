@@ -43,6 +43,7 @@ export interface Tournament {
   pointsTie: number;
   pointsLoss: number;
   adminPin?: string;
+  kind?: 'tournament' | 'match';
   ownerUid?: string;
   ownerEmail?: string;
   createdAt?: string;

@@ -113,21 +113,28 @@ test('viewer routes only render read-only match and tournament pages', () => {
   for (const r of viewRoutes) assert.ok(app.includes(r), `missing viewer route ${r}`);
 });
 
-test('creating tournaments and matches requires sign-in in the UI and Firestore rules', () => {
+test('sign-in is a separate page and creation requires sign-in in the UI and Firestore rules', () => {
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   const layout = readFileSync(new URL('../src/components/Layout.tsx', import.meta.url), 'utf8');
   const gate = readFileSync(new URL('../src/components/RequireSignIn.tsx', import.meta.url), 'utf8');
+  const signIn = readFileSync(new URL('../src/pages/SignInPage.tsx', import.meta.url), 'utf8');
+  const createHub = readFileSync(new URL('../src/pages/CreateHub.tsx', import.meta.url), 'utf8');
   const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
 
-  for (const path of ['/new', '/new/match', '/t/:slug/new', '/t/:slug/new/match']) {
+  for (const path of ['/new', '/new/tournament', '/new/match', '/t/:slug/new', '/t/:slug/new/tournament', '/t/:slug/new/match']) {
     assert.ok(app.includes(`<Route path="${path}" element={<RequireSignIn>`), `creation route ${path} must be sign-in gated`);
   }
-  assert.match(gate, /if \(user\) return <>{children}<\/>/);
-  assert.match(gate, /if \(!enabled\) return <>{children}<\/>/);
+  assert.ok(app.includes('<Route path="/signin" element={<SignInPage />}'), 'dedicated sign-in route must exist');
+  assert.match(gate, /return <Navigate to=\{signInPath\} state=\{\{ from: location\.pathname \}\} replace \/>/);
+  assert.match(signIn, /signUp|signIn/);
+  assert.ok(!signIn.includes('createTournament(') && !signIn.includes('createStandaloneMatch('), 'sign-in page must not contain creation forms');
+  assert.ok(!createHub.includes('signUp(') && !createHub.includes('signIn('), 'creation hub must not contain sign-in forms');
   assert.match(layout, /const showCreate = !authEnabled \|\| \(authReady && Boolean\(user\)\);/);
-  const createLinks = layout.split('\n').filter(line => /to="\/new/.test(line));
+  assert.match(layout, /const showSignIn = authEnabled && authReady && !user;/);
+  const createLinks = layout.split('\n').filter(line => /to="\/new\//.test(line));
   assert.equal(createLinks.length, 2, 'Create tournament and Create match links must both exist');
   assert.ok(createLinks.every(line => /\{showCreate &&/.test(line)), 'creation links must be hidden when signed out');
+  assert.ok(layout.includes('{showSignIn && <Link className="btn small" to={signInPath}>'), 'signed-out viewers need a Sign in link');
   assert.match(rules, /request\.resource\.data\.tournament\.ownerUid == request\.auth\.uid/);
   assert.match(rules, /hasOwner\(resource\.data\)[\s\S]*?ownerOf\(resource\.data\)/);
 });
