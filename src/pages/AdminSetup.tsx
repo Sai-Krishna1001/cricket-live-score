@@ -59,7 +59,7 @@ export function AdminSetup() {
   const nav = useNavigate();
   const store = useStore();
   const { slug } = store;
-  const authed = sessionStorage.getItem(`admin:${slug}`) === '1' || Boolean(store.tournament.ownerUid && store.canWrite);
+  const authed = store.isAdmin;
   const [step, setStep] = useState<Step>(0);
   const [initialized, setInitialized] = useState(false);
   const [draft, setDraft] = useState<SetupDraft>({

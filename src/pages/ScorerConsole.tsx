@@ -39,7 +39,7 @@ export function ScorerConsole() {
   const { t, lang } = useI18n();
   const {
     getMatch, getState, getTeam, players, setState, updateMatchAndState,
-    syncState, syncError, retrySync, slug, canWrite, ready,
+    syncState, syncError, retrySync, slug, canWrite, ready, userEmail,
   } = useStore();
   const match = getMatch(id);
   const state = getState(id);
@@ -63,7 +63,7 @@ export function ScorerConsole() {
   const [s2NewNonStriker, setS2NewNonStriker] = useState('');
   const [s2NewBowler, setS2NewBowler] = useState('');
 
-  const authed = Boolean(id && match && hasScorerAccess(slug, match.id, match.scorerPin));
+  const authed = Boolean(id && match && hasScorerAccess(slug, match.id, match.scorerPin, userEmail));
   const finished = Boolean(match && state && (FINISHED.includes(match.status) || FINISHED.includes(state.status)));
   const lockEligible = Boolean(ready && authed && canWrite && id && match && !finished);
   const [lockOk, setLockOk] = useState(!hasFirebase);
@@ -340,7 +340,7 @@ export function ScorerConsole() {
         </div>
         <div className="between tiny muted">
           <button className="btn small btn-ghost" disabled={!canScore || locked} onClick={() => commit(swapStrike(state), t('swapStriker'))}>⇄ {t('swapStriker')}</button>
-          <span>{t('extras')}: {state.extras.total}</span>
+          <span>{t('extras')}: {state.extras?.total ?? 0}</span>
         </div>
         <div>
           <div className="between tiny muted" style={{ marginBottom: 6 }}>

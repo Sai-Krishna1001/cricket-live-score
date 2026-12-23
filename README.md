@@ -10,11 +10,17 @@ Live demo: **https://cricket-live-score-1980d.web.app**
 - **Public home** with Live / Upcoming / Completed tabs, hero live card, points table, and view counts
 - **Cricbuzz-style match page**: chase equation (target / need / balls / RRR), current over, recent balls, batting & bowling scorecards, extras, toss, result text, last-updated timestamp
 - **Ball-by-ball scoring** with wide/no-ball, byes/leg byes, wicket types, run-out runs, consecutive-bowler block, maidens, mid-over target, undo, innings break & second-innings setup
-- **Safety/ops**: owner-only Firestore writes, single active scorer lock, masked PINs with 5-attempt/10-minute lockout, throttled public writes, offline retry queue, manual result/revision + audit log, typed `RESET` confirmation
+- **Safety/ops**: public read only; owner-only tournament/admin writes; scorer access granted and revoked only by the admin via `scorerInvites`, plus a PIN-bound per-tab scorer session tied to the invited email; single active scorer lock, masked PINs with 5-attempt/10-minute lockout, throttled public writes, offline retry queue, manual result/revision + audit log, typed `RESET` confirmation
 - **Mobile-first UI** (360–430px base): stadium-dark live hero, thumb-zone fixed scorer pad (`0–6` + Undo), collapsible extras/wicket panels, large touch targets, safe-area padding, skeleton loading, compact header menu (no scorer/admin tabs shown to public viewers)
 - **English + తెలుగు** UI (missing Telugu strings fall back to English)
 - **WhatsApp sharing** of tournament and match links
-- Regression checks: `pnpm test` (11 cricket/NRR rules)
+- Regression checks: `pnpm test` (36 scoring/cricket rules + 10 helper/rules/access checks)
+
+## Who can score or administer
+Public viewers follow live links with **no login** and have **no scoring or admin access**. Both scorer and admin pages require email/password sign-in:
+- **Owner/admin**: the signed-in `ownerUid`/`ownerEmail` of a tournament created at `/new`. For the seeded legacy demo (`tournaments/default`), only `ksai58247@gmail.com` is admin (`DEMO_OWNER_EMAIL`).
+- **Scorer**: an account explicitly invited by the admin in `/admin` → **Scorer access** (`tournaments/{slug}/scorerInvites/{email}` with `active: true`), who then enters the match PIN at `/score/<id>`. The tab's scorer session is bound to the email, slug, match, and current PIN. Revoking the invite (or rotating the PIN) immediately invalidates active scorer tabs.
+- Legacy demo PINs `1234` (scorer) and `9999` (admin) are **no longer public write credentials**; the admin dashboard can reveal match PINs to invited scorers.
 
 ## One-time Firebase setup (required for multi-user production)
 1. Firebase Console → **Authentication → Sign-in method → Email/Password → Enable**.
@@ -35,7 +41,7 @@ Live demo: **https://cricket-live-score-1980d.web.app**
 | Setup wizard | `/admin/setup` | `/t/<slug>/admin/setup` |
 | Create new | `/new` | `/new` |
 
-The legacy `tournaments/default` demo document remains PIN-gated (`1234` scorer, `9999` admin) and public-read so existing shared links keep working. New tournaments created at `/new` are owned by the signed-in email account and protected by Firestore rules.
+The legacy `tournaments/default` demo document remains public-read so existing shared links keep working, but is administered only by `DEMO_OWNER_EMAIL` and uses admin-issued scorer invites. New tournaments created at `/new` are owned by the signed-in email account and protected by Firestore rules.
 
 ## Scaling to ~10,000 concurrent viewers
 The app is designed to avoid "one Firestore read per viewer per ball":
@@ -48,12 +54,13 @@ The app is designed to avoid "one Firestore read per viewer per ball":
 **Cost note:** ~10,000 simultaneous realtime viewers is well beyond the Firebase Spark (free) plan's Firestore read quota. Use the **Blaze plan** with billing alerts for events of that size; a 2.5s score cadence with ~10K home viewers uses roughly `10,000 × (3600/2.5) ≈ 14.4M` document reads per hour. Match-page viewers subscribe to their match's state document directly.
 
 ## Firestore data model & rules
-- `tournaments/{slug}` — public metadata, teams, players, matches, points, throttled `live` summary, `results` map (public read, owner write)
-- `tournaments/{slug}/states/{matchId}` — full ball-by-ball `MatchState` (public read, owner write)
-- `tournaments/{slug}/locks/{matchId}` — single active scorer lease (owner write, 30s stale timeout)
+- `tournaments/{slug}` — public metadata, teams, players, matches, points, throttled `live` summary, `results` map (public read; owner writes settings, owner or invited scorer writes score projections only)
+- `tournaments/{slug}/states/{matchId}` — full ball-by-ball `MatchState` (public read, admin or invited scorer write)
+- `tournaments/{slug}/locks/{matchId}` — single active scorer lease (admin or invited scorer write, 30s stale timeout)
+- `tournaments/{slug}/scorerInvites/{email}` — admin-created scorer invitations (readable by admin or the invited email; writable only by admin)
 - `tournaments/{slug}/analytics/overview` — aggregate view counters only
 
-`firestore.rules` enforces: public read; create only for your own `ownerUid`; update/delete only for the tournament owner; legacy `default` PIN demo remains writable for compatibility.
+`firestore.rules` enforces: public read; create only for your own `ownerUid`; tournament settings/owner identity/PIN changes only for the owner; `scorerInvites` only for `canAdmin(slug)`; score/lock writes only for `canAdmin(slug) || invitedScorer(slug)`, where `invitedScorer` checks an active invite whose `email` matches the signed-in email; analytics aggregate-only; all other paths deny by default.
 
 ## Local development
 ```bash
@@ -72,6 +79,7 @@ Without Firebase env vars, the app runs in LocalStorage demo mode (cross-tab syn
 - `src/lib/cricket.ts` — points/NRR/result text
 - `src/lib/auth.tsx` — Firebase Auth owner login
 - `src/lib/scoringLock.ts` — single active scorer lease
+- `src/lib/scorerSession.ts` — PIN + email-bound per-tab scorer authorization
 - `src/lib/rateLimit.ts` — PIN attempt lockout
 - `src/lib/i18n.tsx` — EN/TE strings
 - `firestore.rules` — owner-only production rules

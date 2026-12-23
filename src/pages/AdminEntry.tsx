@@ -1,14 +1,15 @@
 import { useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore, withTournamentPath } from '../lib/store';
 import { friendlyAuthError, useAuth } from '../lib/auth';
 import { clearFailures, lockSeconds, recordFailure } from '../lib/rateLimit';
+import { hasFirebase } from '../lib/firebase';
 import { Icon } from '../components/Icon';
 
 export function AdminEntry() {
   const { t } = useI18n();
-  const { tournament, slug, canWrite } = useStore();
+  const { tournament, slug, isAdmin } = useStore();
   const { signIn, signOutUser } = useAuth();
   const nav = useNavigate();
   const [pin, setPin] = useState('');
@@ -17,7 +18,7 @@ export function AdminEntry() {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const hasOwner = Boolean(tournament.ownerEmail);
+  if (isAdmin) return <Navigate to={withTournamentPath('/admin/dashboard', slug)} replace />;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -26,23 +27,22 @@ export function AdminEntry() {
     const wait = lockSeconds(scope);
     if (wait > 0) { setErr(`${t('tooManyAttempts')} ${wait}s`); setBusy(false); return; }
     try {
-      if (hasOwner) {
-        if (tournament.ownerEmail && email.trim().toLowerCase() !== tournament.ownerEmail.toLowerCase()) {
-          throw new Error(`Use the owner email for this tournament (${tournament.ownerEmail}).`);
-        }
+      if (hasFirebase) {
         const signed = await signIn(email, password);
-        const ownerMatches = (!tournament.ownerEmail || signed.email?.toLowerCase() === tournament.ownerEmail.toLowerCase())
-          && (!tournament.ownerUid || signed.uid === tournament.ownerUid);
-        if (!ownerMatches) {
+        const emailMatches = !tournament.ownerEmail || signed.email?.toLowerCase() === tournament.ownerEmail.toLowerCase();
+        const uidMatches = !tournament.ownerUid || signed.uid === tournament.ownerUid;
+        const demoOwner = slug === 'default' && !tournament.ownerUid && signed.email?.toLowerCase() === 'ksai58247@gmail.com';
+        const ownsTournament = tournament.ownerUid || tournament.ownerEmail
+          ? emailMatches && uidMatches
+          : demoOwner;
+        if (!ownsTournament) {
           await signOutUser();
           throw new Error('This account does not own this tournament.');
         }
         clearFailures(scope);
-        sessionStorage.setItem(`admin:${slug}`, '1');
         nav(withTournamentPath('/admin/dashboard', slug));
       } else if (pin.trim() === (tournament.adminPin || '9999')) {
         clearFailures(scope);
-        sessionStorage.setItem(`admin:${slug}`, '1');
         nav(withTournamentPath('/admin/dashboard', slug));
       } else {
         const locked = recordFailure(scope);
@@ -54,41 +54,26 @@ export function AdminEntry() {
     setBusy(false);
   }
 
-  if (hasOwner && canWrite) {
-    sessionStorage.setItem(`admin:${slug}`, '1');
-    return <Navigate to={withTournamentPath('/admin/dashboard', slug)} replace />;
-  }
-
   return (
     <div className="stack" style={{ maxWidth: 460, margin: '0 auto' }}>
       <div>
         <div className="eyebrow">{t('admin')}</div>
         <h1 className="page-title">{t('login')}</h1>
-        <p className="small muted" style={{ margin: '6px 0 0' }}>{hasOwner ? t('ownerLoginHint') : t('adminOnly')}</p>
+        <p className="small muted" style={{ margin: '6px 0 0' }}>{hasFirebase ? t('adminSignInHint') : t('adminOnly')}</p>
       </div>
       <form className="card stack" onSubmit={submit}>
-        {hasOwner ? (
+        {hasFirebase ? (
           <>
-            <div className="field">
-              <label>{t('email')}</label>
-              <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" required />
-            </div>
-            <div className="field">
-              <label>{t('password')}</label>
-              <input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required />
-            </div>
-            <div className="tiny muted">{t('ownerAccountHint')}</div>
+            <div className="field"><label>{t('email')}</label><input type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" required /></div>
+            <div className="field"><label>{t('password')}</label><input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required /></div>
           </>
         ) : (
-          <div className="field">
-            <label>PIN</label>
-            <input inputMode="numeric" type="password" value={pin} onChange={e => setPin(e.target.value)} placeholder="••••" maxLength={8} autoComplete="off" />
-          </div>
+          <div className="field"><label>PIN</label><input inputMode="numeric" type="password" value={pin} onChange={e => setPin(e.target.value)} placeholder="••••" maxLength={8} autoComplete="off" /></div>
         )}
         {err && <div className="notice error">{err}</div>}
-        {!canWrite && hasOwner && <div className="tiny muted">{t('readOnlyHint')}</div>}
         <button className="btn btn-primary btn-block" type="submit" disabled={busy}><Icon name="admin" size={17} /> {busy ? '...' : t('continue')}</button>
       </form>
+      <Link className="btn small btn-block" to={withTournamentPath('/', slug)}>{t('home')}</Link>
     </div>
   );
 }

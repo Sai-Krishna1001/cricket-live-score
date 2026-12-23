@@ -1,11 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { collection, deleteDoc, doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import { useI18n } from '../lib/i18n';
-import { useStore, withTournamentPath } from '../lib/store';
+import { DEMO_OWNER_EMAIL, useStore, withTournamentPath } from '../lib/store';
+import { db, hasFirebase } from '../lib/firebase';
 import { emptyMatchState, markManualResult, setManualRevision } from '../lib/scoring';
 import type { ResultKind } from '../lib/types';
-import { StatusPill, formatTime, shareWhatsApp } from '../components/ScoreBits';
+import { StatusPill, formatTime, shareWhatsApp, copyText } from '../components/ScoreBits';
 import { Icon } from '../components/Icon';
+
+type ScorerInvite = { email: string; label?: string; active: boolean; addedBy?: string };
 
 const RESULT_KINDS: { value: ResultKind; en: string; te: string }[] = [
   { value: 'no_result', en: 'No result', te: 'ఫలితం లేదు' },
@@ -17,8 +21,10 @@ const RESULT_KINDS: { value: ResultKind; en: string; te: string }[] = [
 
 export function AdminDashboard() {
   const { t, lang } = useI18n();
-  const { tournament, teams, players, matches, getTeam, getState, updateMatchAndState, setState, resetDemo, slug, canWrite, ready } = useStore();
-  const authed = sessionStorage.getItem(`admin:${slug}`) === '1' || Boolean(tournament.ownerUid && canWrite);
+  const {
+    tournament, teams, players, matches, getTeam, getState, updateMatchAndState, setState,
+    resetDemo, slug, isAdmin, userEmail, ready,
+  } = useStore();
 
   const [showPins, setShowPins] = useState(false);
   const [selectedMatchId, setSelectedMatchId] = useState(matches[0]?.id ?? '');
@@ -32,14 +38,29 @@ export function AdminDashboard() {
   const [revisionNote, setRevisionNote] = useState('');
   const [notice, setNotice] = useState('');
   const [resetText, setResetText] = useState('');
+  const [invites, setInvites] = useState<ScorerInvite[]>([]);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteLabel, setInviteLabel] = useState('');
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteError, setInviteError] = useState('');
+
+  useEffect(() => {
+    if (!hasFirebase || !db || !isAdmin || !slug) return;
+    return onSnapshot(collection(db, 'tournaments', slug, 'scorerInvites'), (snap) => {
+      const list: ScorerInvite[] = [];
+      snap.forEach(d => list.push(d.data() as ScorerInvite));
+      setInvites(list.sort((a, b) => a.email.localeCompare(b.email)));
+    }, () => setInvites([]));
+  }, [slug, isAdmin]);
+  const visibleInvites = hasFirebase && isAdmin ? invites : [];
 
   if (!ready) return <div className="card stack">{t('syncing')}</div>;
-  if (!canWrite) return <div className="card stack"><div>{t('readOnlyHint')}</div><Link className="btn btn-primary" to={withTournamentPath('/admin', slug)}>{t('login')}</Link></div>;
-  if (!authed) return <div className="card stack"><div>{t('adminOnly')}</div><Link className="btn btn-primary" to={withTournamentPath('/admin', slug)}>{t('login')}</Link></div>;
+  if (!isAdmin) return <div className="card stack"><div>{t('adminOnly')}</div><Link className="btn btn-primary" to={withTournamentPath('/admin', slug)}>{t('login')}</Link></div>;
 
   const selectedMatch = matches.find(m => m.id === selectedMatchId) ?? matches[0];
   const selectedState = selectedMatch ? getState(selectedMatch.id) : undefined;
   const teamName = (id?: string) => getTeam(id)?.name ?? id ?? '';
+  const scorerLoginUrl = `${window.location.origin}${withTournamentPath('/score', slug)}`;
 
   function declareResult(e: React.FormEvent) {
     e.preventDefault();
@@ -76,6 +97,50 @@ export function AdminDashboard() {
     setRevisionNote('');
   }
 
+  async function saveInvite(active: boolean, label?: string) {
+    const email = inviteEmail.trim().toLowerCase();
+    if (!hasFirebase || !db || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setInviteError('Enter a valid email address.');
+      return;
+    }
+    setInviteBusy(true); setInviteError('');
+    try {
+      await setDoc(doc(db, 'tournaments', slug, 'scorerInvites', email), {
+        email,
+        label: label ?? inviteLabel.trim(),
+        active,
+        addedBy: userEmail || DEMO_OWNER_EMAIL,
+        createdAt: serverTimestamp(),
+      }, { merge: true });
+      setInviteEmail(''); setInviteLabel('');
+      setNotice(t('inviteSaved'));
+    } catch (err) {
+      setInviteError(err instanceof Error ? err.message : String(err));
+    } finally { setInviteBusy(false); }
+  }
+
+  async function toggleInvite(invite: ScorerInvite) {
+    if (!hasFirebase || !db) return;
+    setInviteBusy(true);
+    try {
+      await setDoc(doc(db, 'tournaments', slug, 'scorerInvites', invite.email), {
+        ...invite,
+        active: !invite.active,
+        revokedAt: invite.active ? serverTimestamp() : null,
+      }, { merge: true });
+    } catch (err) {
+      setInviteError(err instanceof Error ? err.message : String(err));
+    } finally { setInviteBusy(false); }
+  }
+
+  async function removeInvite(email: string) {
+    if (!hasFirebase || !db) return;
+    setInviteBusy(true);
+    try { await deleteDoc(doc(db, 'tournaments', slug, 'scorerInvites', email)); }
+    catch (err) { setInviteError(err instanceof Error ? err.message : String(err)); }
+    finally { setInviteBusy(false); }
+  }
+
   function reset() {
     if (resetText.trim() !== 'RESET') { setNotice(t('resetConfirm')); return; }
     if (!window.confirm('Reset all tournament data to demo?')) return;
@@ -95,6 +160,51 @@ export function AdminDashboard() {
       </div>
 
       {notice && <div className="notice success small">{notice}</div>}
+
+      {hasFirebase && (
+        <section className="card stack" style={{ gap: 10 }}>
+          <div className="between">
+            <h2 className="section-title">{t('scorerAccess')}</h2>
+            <span className="tiny muted">{t('admin')} {t('manage')}</span>
+          </div>
+          <p className="tiny muted" style={{ margin: 0 }}>{t('scorerInviteOnly')}</p>
+          <form className="grid2 form-grid" onSubmit={e => { e.preventDefault(); void saveInvite(true); }}>
+            <div className="field">
+              <label>{t('scorerEmail')}</label>
+              <input type="email" value={inviteEmail} onChange={e => setInviteEmail(e.target.value)} placeholder="scorer@example.com" autoComplete="off" required />
+            </div>
+            <div className="field">
+              <label>{t('scorerLabel')}</label>
+              <input value={inviteLabel} onChange={e => setInviteLabel(e.target.value)} placeholder="Scorer 1" />
+            </div>
+            <button className="btn btn-primary" type="submit" disabled={inviteBusy}><Icon name="plus" size={16} /> {t('inviteScorer')}</button>
+          </form>
+          {inviteError && <div className="notice error small">{inviteError}</div>}
+          <div className="field">
+            <label>{t('scorerLoginLink')}</label>
+            <div className="row">
+              <input readOnly value={scorerLoginUrl} onFocus={e => e.currentTarget.select()} />
+              <button className="btn small" type="button" onClick={() => void copyText(scorerLoginUrl).then(ok => ok && setNotice(t('linkCopied')))}><Icon name="copy" size={15} /> {t('copyLink')}</button>
+            </div>
+          </div>
+          {visibleInvites.length ? (
+            <div className="list">
+              {visibleInvites.map(inv => (
+                <div key={inv.email} className="between" style={{ padding: '8px 0', borderBottom: '1px solid var(--line)' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="small" style={{ fontWeight: 750, overflowWrap: 'anywhere' }}>{inv.label || inv.email}</div>
+                    <div className="tiny muted">{inv.email} · <span style={{ color: inv.active ? 'var(--green)' : 'var(--red)' }}>{inv.active ? t('active') : t('revoked')}</span></div>
+                  </div>
+                  <div className="toolbar">
+                    <button className="btn small" disabled={inviteBusy} onClick={() => void toggleInvite(inv)}>{inv.active ? t('revoke') : t('reinvite')}</button>
+                    <button className="btn small btn-ghost" disabled={inviteBusy} onClick={() => void removeInvite(inv.email)}>{t('removeInvite')}</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : <div className="tiny muted">{t('noScorersYet')}</div>}
+        </section>
+      )}
 
       <section className="card stack" style={{ gap: 10 }}>
         <div className="between">

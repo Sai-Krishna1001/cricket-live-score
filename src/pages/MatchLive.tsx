@@ -1,15 +1,16 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore, withTournamentPath } from '../lib/store';
 import { effectiveOvers } from '../lib/scoring';
-import { BallChip, StatusPill, formatTime, oversText, shareWhatsApp } from '../components/ScoreBits';
+import { BallChip, StatusPill, copyText, formatTime, oversText, shareWhatsApp } from '../components/ScoreBits';
 import { Icon } from '../components/Icon';
 
 export function MatchLive() {
   const { id } = useParams();
   const { t, lang } = useI18n();
   const { getMatch, getState, getTeam, tournament, slug, analytics, recordView } = useStore();
+  const [copied, setCopied] = useState(false);
   useEffect(() => { if (id) recordView(id); }, [slug, id, recordView]);
   const match = getMatch(id);
   const state = getState(id);
@@ -28,15 +29,21 @@ export function MatchLive() {
   const finished = ['completed', 'abandoned', 'no_result'].includes(match.status);
   const resultText = state ? (lang === 'te' && state.resultTextTe ? state.resultTextTe : state.resultTextEn) : undefined;
 
+  const matchUrl = `${window.location.origin}${withTournamentPath(`/m/${match.id}`, slug)}`;
   const shareText = state
-    ? `🏏 ${tournament.nameEn} ${finished ? 'RESULT' : 'LIVE'}: ${a?.name} vs ${b?.name} - ${batting?.name} ${state.score}/${state.wickets} (${oversText(state.oversCompleted, state.ballsInOver, oversLimit)}). ${window.location.origin}${withTournamentPath(`/m/${match.id}`, slug)}`
-    : `${a?.name} vs ${b?.name} - ${t('scoreWillAppear')} ${window.location.origin}${withTournamentPath(`/m/${match.id}`, slug)}`;
+    ? `🏏 ${tournament.nameEn} ${finished ? 'RESULT' : 'LIVE'}: ${a?.name} vs ${b?.name} - ${batting?.name} ${state.score}/${state.wickets} (${oversText(state.oversCompleted, state.ballsInOver, oversLimit)}). ${matchUrl}`
+    : `${a?.name} vs ${b?.name} - ${t('scoreWillAppear')} ${matchUrl}`;
 
   return (
     <div className="stack" style={{ gap: 14 }}>
       <div className="between">
         <Link to={withTournamentPath('/', slug)} className="btn small"><Icon name="back" size={16} /> {t('home')}</Link>
-        <button className="btn whatsapp small" onClick={() => shareWhatsApp(shareText)}><Icon name="share" size={16} /> {t('share')}</button>
+        <div className="toolbar">
+          <button className="btn small" onClick={() => void copyText(matchUrl).then(ok => { if (ok) { setCopied(true); window.setTimeout(() => setCopied(false), 1800); } })}>
+            <Icon name="copy" size={15} /> {copied ? t('copied') : t('copyLink')}
+          </button>
+          <button className="btn whatsapp small" onClick={() => shareWhatsApp(shareText)}><Icon name="share" size={15} /> {t('share')}</button>
+        </div>
       </div>
 
       <section className="card hero stack" style={{ gap: 10 }}>
@@ -106,7 +113,7 @@ export function MatchLive() {
 
             <div className="between tiny">
               <span>{t('updated')} {new Date(state.lastUpdatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}</span>
-              <span className="row"><span className="dot" /> {t('synced')}</span>
+              <span className="row"><span className="dot" /> {t('synced')} · {t('autoUpdates')}</span>
             </div>
           </>
         ) : (
@@ -128,17 +135,17 @@ export function MatchLive() {
                       <td className="num">{p.runs}</td><td className="num">{p.balls}</td><td className="num">{p.fours}</td><td className="num">{p.sixes}</td>
                     </tr>
                   ))}
-                  {state.striker && !state.battingCard.some(p => p.playerId === state.striker?.playerId) && (
+                  {state.striker && !(state.battingCard || []).some(p => p.playerId === state.striker?.playerId) && (
                     <tr><td style={{ fontWeight: 700 }}>{state.striker.name} *</td><td className="num">{state.striker.runs}</td><td className="num">{state.striker.balls}</td><td className="num">{state.striker.fours}</td><td className="num">{state.striker.sixes}</td></tr>
                   )}
-                  {state.nonStriker && !state.battingCard.some(p => p.playerId === state.nonStriker?.playerId) && (
+                  {state.nonStriker && !(state.battingCard || []).some(p => p.playerId === state.nonStriker?.playerId) && (
                     <tr><td style={{ fontWeight: 700 }}>{state.nonStriker.name}</td><td className="num">{state.nonStriker.runs}</td><td className="num">{state.nonStriker.balls}</td><td className="num">{state.nonStriker.fours}</td><td className="num">{state.nonStriker.sixes}</td></tr>
                   )}
                 </tbody>
               </table>
             </div>
             <div className="tiny muted">
-              {t('extras')}: {state.extras.total} (WD {state.extras.wides}, NB {state.extras.noballs}, B {state.extras.byes}, LB {state.extras.legbyes})
+              {t('extras')}: {state.extras?.total ?? 0} (WD {state.extras?.wides ?? 0}, NB {state.extras?.noballs ?? 0}, B {state.extras?.byes ?? 0}, LB {state.extras?.legbyes ?? 0})
             </div>
             <div className="small" style={{ fontWeight: 850 }}>{t('total')}: {state.score}/{state.wickets} ({oversText(state.oversCompleted, state.ballsInOver, oversLimit)})</div>
           </section>
@@ -155,7 +162,7 @@ export function MatchLive() {
                       <td className="num">{p.overs}.{p.balls}</td><td className="num">{p.maidens}</td><td className="num">{p.runs}</td><td className="num">{p.wickets}</td>
                     </tr>
                   ))}
-                  {state.bowler && !state.bowlingCard.some(p => p.playerId === state.bowler?.playerId) && (
+                  {state.bowler && !(state.bowlingCard || []).some(p => p.playerId === state.bowler?.playerId) && (
                     <tr><td style={{ fontWeight: 700 }}>{state.bowler.name}</td><td className="num">{state.bowler.overs}.{state.bowler.balls}</td><td className="num">{state.bowler.maidens}</td><td className="num">{state.bowler.runs}</td><td className="num">{state.bowler.wickets}</td></tr>
                   )}
                 </tbody>

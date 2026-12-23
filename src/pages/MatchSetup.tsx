@@ -15,9 +15,9 @@ export function MatchSetup() {
   const { id } = useParams();
   const nav = useNavigate();
   const { t } = useI18n();
-  const { getMatch, getTeam, players, updateMatchAndState, slug, canWrite, ready } = useStore();
+  const { getMatch, getTeam, players, updateMatchAndState, slug, canWrite, ready, userEmail } = useStore();
   const match = getMatch(id);
-  const authed = Boolean(id && match && hasScorerAccess(slug, match.id, match.scorerPin));
+  const authed = Boolean(id && match && hasScorerAccess(slug, match.id, match.scorerPin, userEmail));
 
   const initialToss = match?.tossWinnerTeamId || match?.teamAId || '';
   const initialDecision = match?.tossDecision || 'bat';

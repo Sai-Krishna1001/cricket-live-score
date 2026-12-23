@@ -6,6 +6,8 @@ import { getAuth } from 'firebase/auth';
 import { useLocation } from 'react-router-dom';
 import { matches as seedMatches, matchStates as seedStates, players as seedPlayers, teams as seedTeams, tournament as seedTournament } from '../data/seed';
 import type { Match, MatchState, Player, PointsRow, Team, Tournament } from './types';
+import { statesFromMeta } from './metaState';
+import type { MatchSummary, MetaDoc } from './metaState';
 import { app, db, hasFirebase } from './firebase';
 import { calcPoints } from './cricket';
 import { makePin, slugify, uid } from './id';
@@ -20,32 +22,7 @@ export type DB = {
   points: PointsRow[];
 };
 
-export type MatchSummary = {
-  battingTeamId: string;
-  score: number;
-  wickets: number;
-  overs: number;
-  balls: number;
-  target?: number;
-  innings?: 1 | 2;
-  firstInningsScore?: number;
-  result?: MatchState['result'];
-  revision?: MatchState['revision'];
-  resultTextEn?: string;
-  resultTextTe?: string;
-};
-
-type MetaDoc = {
-  tournament: Tournament;
-  teams: Team[];
-  players: Player[];
-  matches: Match[];
-  points: PointsRow[];
-  results: Record<string, MatchSummary>;
-  live?: { matchId: string; state: MatchState } | null;
-  states?: Record<string, MatchState>; // legacy single-document format
-  updatedAt?: unknown;
-};
+export type { MatchSummary, MetaDoc };
 
 type PendingWrite = {
   meta: MetaDoc;
@@ -55,6 +32,7 @@ type PendingWrite = {
 
 const KEY = 'pcl_db_v1';
 const WRITE_THROTTLE_MS = 2500; // Scales to large audiences: at most one public score update per 2.5s.
+export const DEMO_OWNER_EMAIL = 'ksai58247@gmail.com';
 
 function safeText(value: unknown, fallback = '') {
   return typeof value === 'string' ? value : fallback;
@@ -159,38 +137,6 @@ function toMeta(dbData: DB): MetaDoc {
   };
 }
 
-function statesFromMeta(meta: MetaDoc | null): Record<string, MatchState> {
-  const out: Record<string, MatchState> = {};
-  if (!meta) return out;
-  if (meta.states) Object.assign(out, meta.states);
-  if (meta.live?.state) out[meta.live.matchId] = meta.live.state;
-  for (const [id, r] of Object.entries(meta.results || {})) {
-    out[id] = {
-      ...emptyDisplayState(r),
-    } as MatchState;
-  }
-  return out;
-}
-
-function emptyDisplayState(r: MatchSummary): Partial<MatchState> {
-  return {
-    battingTeamId: r.battingTeamId,
-    score: r.score,
-    wickets: r.wickets,
-    oversCompleted: r.overs,
-    ballsInOver: r.balls,
-    target: r.target,
-    innings: r.innings,
-    firstInningsScore: r.firstInningsScore,
-    result: r.result,
-    revision: r.revision,
-    resultTextEn: r.resultTextEn,
-    resultTextTe: r.resultTextTe,
-    currentOverBalls: [],
-    lastUpdatedAt: new Date(0).toISOString(),
-  };
-}
-
 function combineDb(meta: MetaDoc | null, states: Record<string, MatchState>): DB {
   const merged = { ...statesFromMeta(meta), ...states };
   const teams = meta?.teams ?? [];
@@ -224,6 +170,11 @@ type Store = DB & {
   applySetup: (setup: { tournament: Tournament; teams: Team[]; players: Player[]; matches: Match[] }) => Promise<string>;
   resetDemo: () => void;
   createTournament: (name: string, preferredSlug?: string) => Promise<string>;
+  /** True for the tournament owner/admin (full management including scorer invitations). */
+  isAdmin: boolean;
+  /** True for an admin-invited scorer signed in with their own account. */
+  invitedScorer: boolean;
+  userEmail: string;
   canWrite: boolean;
   analytics: { views: number; popular: Record<string, number> } | null;
   recordView: (matchId?: string) => void;
@@ -259,9 +210,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const needsStates = Boolean(matchPageId || consolePageId || needsAllStates);
 
   const activeUser = user ?? (app ? getAuth(app).currentUser : null);
-  const canWrite = !hasFirebase || !db || !dbState.tournament.ownerUid
-    || Boolean(activeUser && (activeUser.uid === dbState.tournament.ownerUid
-      || (dbState.tournament.ownerEmail && activeUser.email?.toLowerCase() === dbState.tournament.ownerEmail.toLowerCase())));
+  const userEmail = activeUser?.email?.toLowerCase() ?? '';
+  const isAdmin = !hasFirebase || !db || Boolean(dbState.tournament.ownerUid
+    ? activeUser && (activeUser.uid === dbState.tournament.ownerUid
+      || (dbState.tournament.ownerEmail && userEmail === dbState.tournament.ownerEmail.toLowerCase()))
+    : userEmail === DEMO_OWNER_EMAIL);
+  const [inviteSnapshot, setInviteSnapshot] = useState(false);
+  const invitedScorer = hasFirebase && db && docId && userEmail && !isAdmin ? inviteSnapshot : false;
+  const canWrite = isAdmin || invitedScorer;
+
+  // Live scorer invitation check: revocation takes effect immediately.
+  useEffect(() => {
+    if (!hasFirebase || !db || !docId || !userEmail || isAdmin) return;
+    return onSnapshot(doc(db, 'tournaments', docId, 'scorerInvites', userEmail), (s) => {
+      setInviteSnapshot(s.exists() && s.data().active === true);
+    }, () => setInviteSnapshot(false));
+  }, [docId, userEmail, isAdmin]);
 
   const flush = useCallback(async (force = false) => {
     if (!hasFirebase || !db) return;
@@ -309,10 +273,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           const seeded = seedDb();
           setMeta(toMeta(seeded));
           setDbState(seeded);
-          void setDoc(ref, { ...toMeta(seeded), updatedAt: serverTimestamp() }, { merge: true }).catch((err: unknown) => {
-            setSyncState('error');
-            setSyncError(err instanceof Error ? err.message : String(err));
-          });
+          if (getAuth(app!).currentUser?.email?.toLowerCase() === DEMO_OWNER_EMAIL) {
+            void setDoc(ref, { ...toMeta(seeded), updatedAt: serverTimestamp() }, { merge: true }).catch((err: unknown) => {
+              setSyncState('error');
+              setSyncError(err instanceof Error ? err.message : String(err));
+            });
+          }
         } else {
           const fresh = normalizeDb({ tournament: { ...createFreshDb(slug).tournament, slug, nameEn: slug, nameTe: slug } });
           setMeta(toMeta(fresh));
@@ -410,7 +376,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setDbState(withPoints);
     if (!canWrite) {
       setSyncState('error');
-      setSyncError('Sign in as the tournament owner to save changes.');
+      setSyncError('Only the tournament owner or an admin-invited scorer can save changes.');
       return;
     }
     if (!hasFirebase || !db) {
@@ -487,6 +453,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     syncState,
     syncError,
     slug,
+    isAdmin,
+    invitedScorer,
+    userEmail,
     canWrite,
     analytics,
     recordView,
@@ -567,7 +536,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     resetDemo: () => commit(seedDb(), true),
     createTournament,
     ensureTournament,
-  }), [dbState, ready, syncState, syncError, slug, docId, canWrite, user, analytics]);
+  }), [dbState, ready, syncState, syncError, slug, docId, canWrite, isAdmin, invitedScorer, userEmail, user, analytics]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
