@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useStore, withTournamentPath } from '../lib/store';
-import { effectiveOvers } from '../lib/scoring';
+import { effectiveOvers, effectiveTarget } from '../lib/scoring';
+import { displayCrease, displayOverBalls } from '../lib/scorecard';
 import { BallChip, StatusPill, TeamCrest, copyText, formatTime, oversText, shareWhatsApp } from '../components/ScoreBits';
 import { Icon } from '../components/Icon';
 
@@ -37,7 +38,14 @@ export function Home() {
   const legalBalls = liveState ? liveState.oversCompleted * 6 + liveState.ballsInOver : 0;
   const crr = liveState && legalBalls > 0 ? (liveState.score / (legalBalls / 6)).toFixed(2) : '0.00';
   const oversLimit = live && liveState ? effectiveOvers(live, liveState) : undefined;
-  const needed = liveState?.target ? Math.max(0, liveState.target - liveState.score) : 0;
+  const target = liveState && (liveState.innings === 2 || live?.status === 'innings_break') ? effectiveTarget(liveState) : undefined;
+  const chaseLive = live?.status === 'live' && liveState?.innings === 2 && Boolean(target);
+  const needed = chaseLive && target && liveState ? Math.max(0, target - liveState.score) : 0;
+  const reqRate = chaseLive && target && live && liveState
+    ? needed / (Math.max(0, oversLimit ? oversLimit * 6 - legalBalls : 0) / 6)
+    : 0;
+  const crease = liveState ? displayCrease(liveState) : {};
+  const overBalls = liveState ? displayOverBalls(liveState) : [];
 
   if (!ready) {
     return (
@@ -105,31 +113,35 @@ export function Home() {
             )}
           </div>
 
-          <div className="stat-strip" style={{ margin: '0' }}>
-            <div className="stat"><div className="stat-val">{crr}</div><div className="stat-label">{t('runRate')}</div></div>
-            <div className="stat"><div className="stat-val">{liveState.target ?? oversLimit ?? '—'}</div><div className="stat-label">{liveState.target ? t('target') : t('overs')}</div></div>
-            <div className="stat"><div className="stat-val">{liveState.target ? needed : (oversLimit ? Math.max(0, oversLimit * 6 - legalBalls) : '—')}</div><div className="stat-label">{liveState.target ? t('need') : t('balls')}</div></div>
+          <div className="crease-strip" aria-label={`${t('batsman')} / ${t('bowler')}`}>
+            <div className="crease-player">
+              <strong>{crease.striker?.name ?? '—'} <span className="mono">{crease.striker ? `${crease.striker.runs}(${crease.striker.balls})*` : ''}</span></strong>
+              <span className="eyebrow">{t('striker')}</span>
+            </div>
+            <div className="crease-player">
+              <strong>{crease.nonStriker?.name ?? '—'} <span className="mono">{crease.nonStriker ? `${crease.nonStriker.runs}(${crease.nonStriker.balls})` : ''}</span></strong>
+              <span className="eyebrow">{t('nonStriker')}</span>
+            </div>
+            <div className="crease-player">
+              <strong>{crease.bowler?.name ?? '—'} <span className="mono">{crease.bowler ? `${crease.bowler.overs}.${crease.bowler.balls}-${crease.bowler.runs}-${crease.bowler.wickets}` : ''}</span></strong>
+              <span className="eyebrow">{t('bowler')}</span>
+            </div>
           </div>
 
-          {liveState.target ? (
-            <div className="hero-chase">
-              <span>🎯 {t('target')} {liveState.target}</span>
-              <span>{t('need')} {needed} {t('runs')} · {Math.max(0, oversLimit ? oversLimit * 6 - legalBalls : 0)} {t('balls')}</span>
-            </div>
+          {chaseLive && target ? (
+            <div className="notice"><strong>{t('need')} {needed} {t('runs')}</strong> · {t('reqRate')} {reqRate.toFixed(2)}</div>
           ) : null}
 
-          {liveState.currentOverBalls.length > 0 && (
-            <div>
-              <div className="tiny" style={{ marginBottom: 7, fontWeight: 800, letterSpacing: '0.04em' }}>{t('thisOver')}</div>
-              <div className="balls-row">{liveState.currentOverBalls.map((b, i) => <BallChip key={i} value={b} />)}</div>
-            </div>
-          )}
+          <div className="stat-strip" style={{ margin: '0' }}>
+            <div className="stat"><div className="stat-val">{crr}</div><div className="stat-label">{t('runRate')}</div></div>
+            <div className="stat"><div className="stat-val">{target ?? '—'}</div><div className="stat-label">{t('target')}</div></div>
+            <div className="stat"><div className="stat-val">{Math.max(0, (oversLimit ?? 0) * 6 - legalBalls) || '—'}</div><div className="stat-label">{t('balls')}</div></div>
+          </div>
 
-          {(liveState.striker || liveState.bowler) && (
-            <div className="hero-line tiny">
-              {liveState.striker && <span><strong>{liveState.striker.name}</strong>* {liveState.striker.runs}({liveState.striker.balls})</span>}
-              {liveState.nonStriker && <span> · {liveState.nonStriker.name} {liveState.nonStriker.runs}({liveState.nonStriker.balls})</span>}
-              {liveState.bowler && <span> · {liveState.bowler.name} {liveState.bowler.wickets}-{liveState.bowler.runs}</span>}
+          {overBalls.length > 0 && (
+            <div>
+              <div className="tiny" style={{ marginBottom: 7, fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase' }}>{t('thisOver')}</div>
+              <div className="balls-row">{overBalls.map((b, i) => <BallChip key={i} value={b} />)}</div>
             </div>
           )}
 

@@ -22,17 +22,17 @@ export function CreateHub() {
         </div>
       )}
       <div className="grid2">
-        <Link className="card stack" to="/new/tournament" style={{ gap: 10 }}>
+        <Link className="card stack hub-card" to="/new/tournament">
           <span className="brand-mark"><Icon name="ball" size={22} /></span>
           <h2 className="section-title">{t('createTournament')}</h2>
           <p className="small muted" style={{ margin: 0 }}>{t('createTournamentHint')}</p>
-          <span className="btn btn-primary small" style={{ alignSelf: 'flex-start', marginTop: 4 }}>{t('createTournament')} →</span>
+          <span className="btn btn-primary small" style={{ alignSelf: 'flex-start', marginTop: 4 }}>{t('createTournament')} <span className="card-arrow">→</span></span>
         </Link>
-        <Link className="card stack" to="/new/match" style={{ gap: 10 }}>
+        <Link className="card stack hub-card" to="/new/match">
           <span className="brand-mark"><Icon name="score" size={22} /></span>
           <h2 className="section-title">{t('createMatch')}</h2>
           <p className="small muted" style={{ margin: 0 }}>{t('createMatchHint')}</p>
-          <span className="btn btn-primary small" style={{ alignSelf: 'flex-start', marginTop: 4 }}>{t('createMatch')} →</span>
+          <span className="btn btn-primary small" style={{ alignSelf: 'flex-start', marginTop: 4 }}>{t('createMatch')} <span className="card-arrow">→</span></span>
         </Link>
       </div>
       <Link to="/" className="tiny muted" style={{ textAlign: 'center' }}>← {t('home')}</Link>

@@ -48,7 +48,7 @@ export function SignInPage() {
         <h1 className="page-title">{t('signInToCreate')}</h1>
         <p className="small muted" style={{ margin: '6px 0 0' }}>{t('signInToCreateHint')}</p>
       </div>
-      <form className="card stack" onSubmit={submit}>
+      <form className="card stack auth-card" onSubmit={submit}>
         <div className="segmented" style={{ gridTemplateColumns: '1fr 1fr' }}>
           <button type="button" className={isSignUp ? 'active' : ''} onClick={() => setIsSignUp(true)}>{t('createAccount')}</button>
           <button type="button" className={!isSignUp ? 'active' : ''} onClick={() => setIsSignUp(false)}>{t('signIn')}</button>

@@ -2,17 +2,36 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { useI18n } from '../lib/i18n';
 import { useAuth } from '../lib/auth';
+import { useTheme } from '../lib/theme';
 import { useStore, withTournamentPath } from '../lib/store';
 import { shareWhatsApp } from './ScoreBits';
 import { Icon } from './Icon';
 
 export function Layout() {
   const { lang, setLang, t } = useI18n();
+  const { theme, cycleTheme } = useTheme();
   const { tournament, slug, ready, isAdmin, invitedScorer, canWrite } = useStore();
   const { user, enabled: authEnabled, ready: authReady, signOutUser } = useAuth();
   const location = useLocation();
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuState, setMenuState] = useState({ open: false, path: location.pathname });
+  if (menuState.path !== location.pathname) setMenuState({ open: false, path: location.pathname });
+  const menuOpen = menuState.open;
+  const setMenuOpen = (updater: boolean | ((v: boolean) => boolean)) =>
+    setMenuState(s => ({ ...s, open: typeof updater === 'function' ? updater(s.open) : updater }));
+  const [toast, setToast] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let timer: number | undefined;
+    const onNotify = (e: Event) => {
+      const kind = (e as CustomEvent<string>).detail;
+      setToast(kind === 'copied' ? t('copied') : kind === 'shared' ? t('shared') : '');
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setToast(''), 2200);
+    };
+    window.addEventListener('cricket:notify', onNotify);
+    return () => { window.removeEventListener('cricket:notify', onNotify); window.clearTimeout(timer); };
+  }, [t]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -41,8 +60,13 @@ export function Layout() {
     ? `🏏 Follow all live cricket scores: ${window.location.origin}/`
     : `🏏 Follow ${tournament.nameEn} live scores: ${window.location.origin}${home}`;
 
+  useEffect(() => {
+    document.title = globalPage ? `${t('appName')} · ${t('allMatches')}` : `${title} · ${t('appName')}`;
+  }, [globalPage, title, t]);
+
   return (
     <div>
+      <a className="skip-link" href="#main">{t('skipContent')}</a>
       <header className="header">
         <div className="header-inner">
           <Link to={home} className="brand">
@@ -63,6 +87,16 @@ export function Layout() {
               <button className={lang === 'en' ? 'active' : ''} onClick={() => setLang('en')}>EN</button>
               <button className={lang === 'te' ? 'active' : ''} onClick={() => setLang('te')}>తెలుగు</button>
             </div>
+            <button
+              type="button"
+              className="icon-btn theme-btn"
+              data-theme-choice={theme}
+              onClick={cycleTheme}
+              aria-label={theme === 'auto' ? t('themeAuto') : theme === 'dark' ? t('themeDark') : t('themeLight')}
+              title={theme === 'auto' ? t('themeAuto') : theme === 'dark' ? t('themeDark') : t('themeLight')}
+            >
+              <Icon name={theme === 'auto' ? 'auto' : theme === 'dark' ? 'moon' : 'sun'} size={18} />
+            </button>
             <div className="menu-wrap" ref={menuRef}>
               <button className="icon-btn" aria-label="Menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(v => !v)}>
                 <Icon name="menu" size={20} />
@@ -92,9 +126,10 @@ export function Layout() {
         </div>
         {!ready && <div className="loading-bar" />}
       </header>
-      <main className="container">
+      <main id="main" className="container">
         <Outlet />
       </main>
+      {toast && <div className="toast" role="status" aria-live="polite"><Icon name="check" size={15} /> {toast}</div>}
     </div>
   );
 }

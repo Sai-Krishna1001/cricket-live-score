@@ -47,15 +47,22 @@ export function formatTime(iso: string) {
   return d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
+/** Toast events let any action surface feedback without wiring state through every page. */
+export function notify(message: 'copied' | 'shared' | 'theme') {
+  window.dispatchEvent(new CustomEvent('cricket:notify', { detail: message }));
+}
+
 export function shareWhatsApp(text: string) {
   const url = `https://wa.me/?text=${encodeURIComponent(text)}`;
   window.open(url, '_blank');
+  notify('shared');
 }
 
 export async function copyText(text: string): Promise<boolean> {
+  let ok = false;
   try {
     await navigator.clipboard.writeText(text);
-    return true;
+    ok = true;
   } catch {
     try {
       const el = document.createElement('textarea');
@@ -64,9 +71,10 @@ export async function copyText(text: string): Promise<boolean> {
       el.style.opacity = '0';
       document.body.appendChild(el);
       el.select();
-      const ok = document.execCommand('copy');
+      ok = document.execCommand('copy');
       el.remove();
-      return ok;
-    } catch { return false; }
+    } catch { ok = false; }
   }
+  if (ok) notify('copied');
+  return ok;
 }
