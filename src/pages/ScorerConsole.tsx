@@ -6,7 +6,7 @@ import { uid } from '../lib/id';
 import { hasScorerAccess } from '../lib/scorerSession';
 import { claimScorerLock, releaseScorerLock } from '../lib/scoringLock';
 import { hasFirebase } from '../lib/firebase';
-import type { Match, MatchState, Player, WicketKind } from '../lib/types';
+import type { BallEvent, Match, MatchState, Player, WicketKind } from '../lib/types';
 import {
   applyBall,
   assignNextBowler as assignBowlerState,
@@ -22,7 +22,10 @@ import {
   type Pick as PlayerPick,
 } from '../lib/scoring';
 import { displayCrease, displayOverBalls } from '../lib/scorecard';
+import { buildBallContext, enqueueCommentary, fallbackCommentary, generateBallCommentary, getCommentaryConfig } from '../lib/commentary';
+import type { Lang } from '../lib/types';
 import { BallChip, oversText } from '../components/ScoreBits';
+import { BallCommentary } from '../components/BallCommentary';
 import { PlayerPicker, NEW_PLAYER, type PlayerOption } from '../components/PlayerPicker';
 
 type Snapshot = { state: MatchState; match: Match; players: Player[] };
@@ -35,11 +38,32 @@ function figure(state: MatchState, id: string) {
   return b ? `${b.overs}.${b.balls}-${b.runs}-${b.wickets}` : undefined;
 }
 
+/** Save an instant offline-safe line, then upgrade that same ball with Ollama when ready. */
+function queueBallCommentary(
+  matchId: string,
+  before: MatchState,
+  after: MatchState,
+  lang: Lang,
+  oversLimit: number,
+  patch: (matchId: string, ballId: string, text: string, ai?: boolean) => void,
+) {
+  const ball = after.ballEvents?.at(-1);
+  if (!ball || ball.innings !== before.innings) return;
+  const ctx = buildBallContext(ball, before, after, lang, oversLimit);
+  patch(matchId, ball.id, fallbackCommentary(ctx), false);
+  const config = getCommentaryConfig();
+  if (!config.enabled) return;
+  void enqueueCommentary(async () => {
+    const ai = await generateBallCommentary(ctx, config);
+    if (ai) patch(matchId, ball.id, ai, true);
+  });
+}
+
 export function ScorerConsole() {
   const { id } = useParams();
   const { t, lang } = useI18n();
   const {
-    getMatch, getState, getTeam, players, setState, updateMatchAndState,
+    getMatch, getState, getTeam, players, setState, patchBallCommentary, updateMatchAndState,
     syncState, syncError, retrySync, slug, canWrite, ready, userEmail,
   } = useStore();
   const match = getMatch(id);
@@ -170,6 +194,7 @@ export function ScorerConsole() {
       const outcome = applyBall(match, state, { ...input, newBowler: chosenBowler }, players, teamName);
       const overEnded = outcome.state.oversCompleted > state.oversCompleted;
       commit(outcome.state, outcome.label, outcome.matchPatch, outcome.addedPlayers);
+      queueBallCommentary(match.id, state, outcome.state, lang, oversLimit, patchBallCommentary);
       if (overEnded) {
         resetBowlerForm();
         setMode('runs');
@@ -184,6 +209,23 @@ export function ScorerConsole() {
     } catch (err) {
       setMsg({ text: err instanceof Error ? err.message : String(err), ok: false });
     }
+  }
+
+  function regenerateCommentary(ball: BallEvent, commentLang: Lang) {
+    if (!match || !state || !canWrite || locked) return;
+    const events = state.ballEvents ?? [];
+    const idx = events.findIndex(b => b.id === ball.id);
+    if (idx < 0) return;
+    const prev = history.at(-1)?.state;
+    const before: MatchState = prev && prev.oversCompleted * 6 + prev.ballsInOver <= state.oversCompleted * 6 + state.ballsInOver
+      ? prev
+      : { ...state, ballEvents: events.slice(0, idx), score: Math.max(0, state.score - ball.totalRuns) };
+    const after: MatchState = { ...state, ballEvents: events.slice(0, idx + 1) };
+    const ctx = buildBallContext(ball, before, after, commentLang, oversLimit);
+    void enqueueCommentary(async () => {
+      const ai = await generateBallCommentary(ctx);
+      if (ai) patchBallCommentary(match.id, ball.id, ai, true);
+    });
   }
 
   function confirmBowlerReplacement(pickOverride?: PlayerPick) {
@@ -356,6 +398,8 @@ export function ScorerConsole() {
         {msg && <div className={`notice ${msg.ok ? 'success' : 'error'} tiny`}>{msg.text}</div>}
         {syncState === 'error' && <div className="notice error tiny">{syncError} <button className="btn small" onClick={retrySync}>{t('retry')}</button></div>}
       </div>
+
+      <BallCommentary state={state} limit={6} compact onRegenerate={regenerateCommentary} />
 
       {/* End-of-over bowler replacement */}
       {state.status === 'live' && !finished && state.needsBowler && (

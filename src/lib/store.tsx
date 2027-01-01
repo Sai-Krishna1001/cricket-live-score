@@ -255,6 +255,8 @@ type Store = DB & {
   getMatch: (id?: string) => Match | undefined;
   getState: (id?: string) => MatchState | undefined;
   setState: (id: string, next: MatchState) => void;
+  /** Additive commentary update on one ball event; never alters scoring or lastUpdatedAt. */
+  patchBallCommentary: (matchId: string, ballId: string, text: string, ai?: boolean) => void;
   setMatch: (id: string, patch: Partial<Match>) => void;
   updateMatchAndState: (id: string, patch: Partial<Match>, state: MatchState, addedPlayers?: Player[]) => void;
   upsertTeam: (team: Team) => void;
@@ -292,6 +294,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [meta, setMeta] = useState<MetaDoc | null>(null);
   const [states, setStates] = useState<Record<string, MatchState>>({});
   const [dbState, setDbState] = useState<DB>(() => hasFirebase ? seedDb() : loadLocal());
+  // Lets async commentary updates build on the latest state instead of a stale render closure.
+  const dbRef = useRef(dbState);
   const [ready, setReady] = useState(!hasFirebase);
   const [syncState, setSyncState] = useState<'ok' | 'saving' | 'error'>(hasFirebase ? 'saving' : 'ok');
   const [syncError, setSyncError] = useState('');
@@ -482,6 +486,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   function commit(next: DB, urgent = false) {
     const withPoints = normalizeDb(next);
+    dbRef.current = withPoints;
     setDbState(withPoints);
     if (!canWrite) {
       setSyncState('error');
@@ -701,6 +706,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     getMatch: (id) => dbState.matches.find(m => m.id === id),
     getState: (id) => (id ? dbState.states[id] : undefined),
     setState: (id, next) => commit({ ...dbState, states: { ...dbState.states, [id]: next } }),
+    patchBallCommentary: (matchId, ballId, text, ai = false) => {
+      const current = dbRef.current.states[matchId];
+      const events = current?.ballEvents;
+      const idx = events?.findIndex(b => b.id === ballId) ?? -1;
+      if (!current || idx < 0 || !events) return;
+      const existing = events[idx];
+      if (existing.commentary === text && existing.commentaryAi === ai) return;
+      const updated = [...events];
+      updated[idx] = { ...existing, commentary: text, commentaryAi: ai };
+      commit({ ...dbRef.current, states: { ...dbRef.current.states, [matchId]: { ...current, ballEvents: updated } } });
+    },
     setMatch: (id, patch) => commit({ ...dbState, matches: dbState.matches.map(m => m.id === id ? { ...m, ...patch } : m) }, true),
     updateMatchAndState: (id, patch, state, addedPlayers = []) => commit({
       ...dbState,

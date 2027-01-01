@@ -72,6 +72,21 @@ The app is designed to avoid "one Firestore read per viewer per ball":
 
 `firestore.rules` enforces: public read; create only for your own `ownerUid`; tournament settings/owner identity/PIN changes only for the owner; `scorerInvites` only for `canAdmin(slug)`; score/lock/feed writes only for `canAdmin(slug) || invitedScorer(slug)`, where `invitedScorer` checks an active invite whose `email` matches the signed-in email; analytics aggregate-only; all other paths deny by default.
 
+## AI ball-by-ball commentary (Ollama) — `feat/ollama-ball-commentary`
+Additive feature on its own branch; no changes to scoring rules, Firestore paths, or `main` behaviour.
+
+**Why this design:** Ollama runs on the **scorer's device**, not on every viewer's phone. On each ball, the scorer console immediately saves a deterministic, offline-safe line onto `ballEvents[].commentary`, then upgrades that same ball with a one-sentence Ollama line (`commentaryAi: true`). Because commentary travels inside the existing `tournaments/{slug}/states/{matchId}` document, thousands of viewers read the exact same commentary with **zero Ollama setup** and no extra Firestore collections or rules. Scoring never waits on the LLM (3.5s timeout, serialized queue, graceful fallback).
+
+**Run locally:**
+```bash
+ollama pull llama3.1:8b
+OLLAMA_ORIGINS='*' ollama serve   # allow the Vite dev origin to call the local API
+pnpm dev
+```
+Open the scorer console, score a ball, then open the public match page — the commentary feed appears above the scorecards. Use **Ball-by-ball commentary → Commentary settings** to toggle AI, or change the Ollama URL/model without rebuilding (`localStorage: pcl_commentary_v1`). Build-time defaults come from `VITE_OLLAMA_URL` / `VITE_OLLAMA_MODEL` (see `.env.example`).
+
+**Deployed app:** Browsers cannot call `http://localhost:11434` from an HTTPS Firebase Hosting origin. Point `VITE_OLLAMA_URL` (or the in-app setting) at an HTTPS proxy/Cloud Function or a tunnel to your Ollama host, and allow that origin in `OLLAMA_ORIGINS`. If Ollama is unreachable, the app keeps showing the saved/classic lines with no errors.
+
 ## Local development
 ```bash
 pnpm install

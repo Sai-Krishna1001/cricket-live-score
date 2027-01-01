@@ -5,6 +5,7 @@ import { useStore, withTournamentPath } from '../lib/store';
 import { effectiveOvers, effectiveTarget } from '../lib/scoring';
 import { displayBattingCard, displayBowlingCard, displayCrease, displayOverBalls } from '../lib/scorecard';
 import { BallChip, StatusPill, TeamCrest, copyText, formatTime, oversText, shareWhatsApp } from '../components/ScoreBits';
+import { BallCommentary } from '../components/BallCommentary';
 import { Icon } from '../components/Icon';
 
 export function MatchLive() {
@@ -149,6 +150,8 @@ export function MatchLive() {
           <div className="notice">{t('scoreWillAppear')} · {formatTime(match.scheduledAt)}</div>
         )}
       </section>
+
+      {state && <BallCommentary state={state} limit={18} />}
 
       {state && (
         <div className="two-col">
