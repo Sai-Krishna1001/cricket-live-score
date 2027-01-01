@@ -16,6 +16,7 @@ export function MatchLive() {
   useEffect(() => { if (id) recordView(id); }, [slug, id, recordView]);
   const match = getMatch(id);
   const state = getState(id);
+  const commentaryLocation = [tournament.village, match?.venue, tournament.nameEn, tournament.nameTe].filter(Boolean).join(' · ');
 
   if (!ready) {
     return (
@@ -151,7 +152,7 @@ export function MatchLive() {
         )}
       </section>
 
-      {state && <BallCommentary state={state} limit={18} />}
+      {state && <BallCommentary state={state} location={commentaryLocation} limit={18} />}
 
       {state && (
         <div className="two-col">

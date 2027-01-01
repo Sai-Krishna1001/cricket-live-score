@@ -1,10 +1,16 @@
 import type { BallEvent, Lang, MatchState, WicketKind } from './types';
 
 /** Optional, additive AI commentary layer (Ollama). Scoring never depends on it. */
+export type CommentaryRegion = 'auto' | 'telangana' | 'andhra' | 'tamil' | 'neutral';
+export type ResolvedRegion = Exclude<CommentaryRegion, 'auto'>;
+
 export type CommentaryConfig = {
   enabled: boolean;
   url: string;
   model: string;
+  region: CommentaryRegion;
+  /** Off by default: general-purpose local models garble Telugu; enable with a Telugu-capable model. */
+  teluguAi: boolean;
 };
 
 export type BallContext = {
@@ -23,7 +29,100 @@ export type BallContext = {
   innings: 1 | 2;
   recentLabels: string[];
   lang: Lang;
+  location: string;
+  region: ResolvedRegion;
 };
+
+type RegionProfile = {
+  labelEn: string;
+  labelTe: string;
+  persona: string;
+  /** Geographic hints used for auto-detection from tournament village / match venue. */
+  hints: string[];
+  /** Approved, family-friendly local cheer words the model may use (never forced). */
+  words: { en: string[]; te: string[] };
+};
+
+/** Curated, respectful village-announcer vocabulary. No slang that mocks or insults anyone. */
+export const REGION_PROFILES: Record<ResolvedRegion, RegionProfile> = {
+  telangana: {
+    labelEn: 'Telangana',
+    labelTe: 'తెలంగాణ',
+    persona: 'A warm Telangana village ground announcer; lively, respectful and family-friendly.',
+    hints: [
+      'telangana', 'తెలంగాణ', 'hyderabad', 'హైదరాబాద్', 'warangal', 'వరంగల్',
+      'karimnagar', 'కరీంనగర్', 'khammam', 'ఖమ్మం', 'nizamabad', 'నిజామాబాద్',
+      'adilabad', 'మహబూబ్', 'nalgonda', 'నల్గొండ', 'medak', 'సిద్దిపేట',
+      'jayashankar', 'bhupalpally', 'narayanpet', 'mahabubabad', 'ramagundam', 'siddipet',
+    ],
+    words: {
+      en: ['Shabash!', 'What a moment!'],
+      te: ['అదిరిపోయింది!', 'బాగుంది లే!', 'శభాష్!', 'ఊరంతా సందడి!'],
+    },
+  },
+  andhra: {
+    labelEn: 'Andhra',
+    labelTe: 'ఆంధ్ర',
+    persona: 'A cheerful Andhra village ground announcer; energetic, respectful and family-friendly.',
+    hints: [
+      'andhra', 'ఆంధ్ర', 'visakhapatnam', 'vizag', 'vijayawada', 'విజయవాడ',
+      'guntur', 'గుంటూరు', 'tirupati', 'తిరుపతి', 'nellore', 'నెల్లూరు',
+      'kakinada', 'కాకినాడ', 'rajahmundry', 'రాజమండ్రి', 'kadapa', 'అనంతపురం',
+      'kurnool', 'కర్నూలు', 'machilipatnam', 'eluru', 'ongole', 'chittoor',
+      'srikakulam', 'vizianagaram', 'west godavari', 'east godavari',
+    ],
+    words: {
+      en: ['Shabash!', 'What a moment!'],
+      te: ['బాగుందే!', 'అద్భుతమే!', 'శభాష్!', 'వావ్!'],
+    },
+  },
+  tamil: {
+    labelEn: 'Tamil Nadu',
+    labelTe: 'తమిళనాడు',
+    persona: 'A warm Tamil Nadu village ground announcer; upbeat, respectful and family-friendly.',
+    hints: [
+      'tamil', 'தமிழ்', 'chennai', 'madurai', 'coimbatore', 'trichy',
+      'tiruchirappalli', 'salem', 'erode', 'thanjavur', 'vellore',
+      'கிராமம்', 'ஊர்',
+    ],
+    words: {
+      en: ['Shabash!', 'What a moment!'],
+      te: ['శభాష్!', 'అద్భుతం!', 'బాగుంది!'],
+    },
+  },
+  neutral: {
+    labelEn: 'Village broadcast',
+    labelTe: 'ఊరి వ్యాఖ్యానం',
+    persona: 'A friendly village cricket announcer; clear, warm, respectful and family-friendly.',
+    hints: [],
+    words: {
+      en: ['Shabash!', 'What a moment!', 'Well played!'],
+      te: ['శభాష్!', 'అద్భుతం!', 'బాగుంది!'],
+    },
+  },
+};
+
+export function resolveRegion(choice: CommentaryRegion, location = ''): ResolvedRegion {
+  if (choice !== 'auto') return choice;
+  const text = `${location}`.toLowerCase();
+  if (!text.trim()) return 'neutral';
+  for (const id of ['telangana', 'andhra', 'tamil'] as const) {
+    if (REGION_PROFILES[id].hints.some(h => text.includes(h))) return id;
+  }
+  return 'neutral';
+}
+
+export function regionLabel(region: ResolvedRegion, lang: Lang): string {
+  const p = REGION_PROFILES[region];
+  return lang === 'te' ? p.labelTe : p.labelEn;
+}
+
+function cheerFor(ctx: BallContext): string {
+  const picks = REGION_PROFILES[ctx.region].words[ctx.lang];
+  if (!picks.length) return '';
+  const n = [...ctx.ball.id].reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) >>> 0, 7);
+  return picks[n % picks.length];
+}
 
 const CONFIG_KEY = 'pcl_commentary_v1';
 export const COMMENTARY_EVENT = 'cricket:commentary-config';
@@ -32,8 +131,10 @@ const env = import.meta.env;
 const DEFAULT_URL = (env?.VITE_OLLAMA_URL as string | undefined)?.trim() || 'http://localhost:11434';
 const DEFAULT_MODEL = (env?.VITE_OLLAMA_MODEL as string | undefined)?.trim() || 'llama3.1:8b';
 
+export const COMMENTARY_REGIONS: CommentaryRegion[] = ['auto', 'telangana', 'andhra', 'tamil', 'neutral'];
+
 function defaults(): CommentaryConfig {
-  return { enabled: true, url: DEFAULT_URL, model: DEFAULT_MODEL };
+  return { enabled: true, url: DEFAULT_URL, model: DEFAULT_MODEL, region: 'auto', teluguAi: false };
 }
 
 export function getCommentaryConfig(): CommentaryConfig {
@@ -46,6 +147,8 @@ export function getCommentaryConfig(): CommentaryConfig {
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : base.enabled,
       url: typeof parsed.url === 'string' && parsed.url.trim() ? parsed.url.trim().replace(/\/+$/, '') : base.url,
       model: typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : base.model,
+      region: parsed.region && COMMENTARY_REGIONS.includes(parsed.region) ? parsed.region : base.region,
+      teluguAi: typeof parsed.teluguAi === 'boolean' ? parsed.teluguAi : base.teluguAi,
     };
   } catch {
     return defaults();
@@ -68,6 +171,8 @@ export function buildBallContext(
   after: MatchState,
   lang: Lang,
   oversLimit?: number,
+  location = '',
+  regionChoice: CommentaryRegion = 'auto',
 ): BallContext {
   const legalBefore = before.oversCompleted * 6 + before.ballsInOver;
   const over = Math.floor(legalBefore / 6);
@@ -89,6 +194,8 @@ export function buildBallContext(
     innings: ball.innings,
     recentLabels: (after.ballEvents ?? []).slice(-5, -1).map(b => b.label),
     lang,
+    location,
+    region: resolveRegion(regionChoice, location),
   };
 }
 
@@ -109,22 +216,25 @@ export function fallbackCommentary(ctx: BallContext): string {
   const { ball, batter, bowler, outName, wicketKind, lang, scoreAfter } = ctx;
   const te = lang === 'te';
   const who = outName || batter;
+  // Local cheer only on big moments, so routine balls stay calm and factual.
+  const cheer = ball.wicket?.isWicket || ball.totalRuns === 4 || ball.totalRuns === 6 ? cheerFor(ctx) : '';
+  const finish = (line: string) => (cheer ? `${line} ${cheer}` : line);
 
   if (ball.wicket?.isWicket) {
     const kind = wicketKind ?? 'out';
     if (te) {
-      if (kind === 'bowled') return `వికెట్! ${bowler} ${who}ని బౌల్డ్ చేశాడు — స్టంప్స్ ఎగిరాయి!`;
-      if (kind === 'caught') return `వికెట్! ${who} క్యాచ్ ఇచ్చాడు, ${bowler}కి బ్రేక్‍త్రూ!`;
-      if (kind === 'lbw') return `LBW! ${bowler} ${who}ని ఫ్రంట్‍లో ట్రాప్ చేశాడు!`;
-      if (kind === 'run_out') return `రన్ అవుట్! ${who} కొంచెం తడబడ్డాడు — ఫీల్డింగ్ బాగుంది.`;
-      return `వికెట్! ${who} ${WICKET_WORDS[kind].te} — స్కోరు ${scoreAfter}.`;
+      if (kind === 'bowled') return finish(`వికెట్! ${bowler} ${who}ని బౌల్డ్ చేశాడు — స్టంప్స్ ఎగిరాయి!`);
+      if (kind === 'caught') return finish(`వికెట్! ${who} క్యాచ్ ఇచ్చాడు, ${bowler}కి బ్రేక్‍త్రూ!`);
+      if (kind === 'lbw') return finish(`LBW! ${bowler} ${who}ని ఫ్రంట్‍లో ట్రాప్ చేశాడు!`);
+      if (kind === 'run_out') return finish(`రన్ అవుట్! ${who} కొంచెం తడబడ్డాడు — ఫీల్డింగ్ బాగుంది.`);
+      return finish(`వికెట్! ${who} ${WICKET_WORDS[kind].te} — స్కోరు ${scoreAfter}.`);
     }
-    if (kind === 'bowled') return `Bowled! ${bowler} crashes through ${who}'s defence — the stumps fly!`;
-    if (kind === 'caught') return `Caught! ${who} holes out and ${bowler} gets the breakthrough!`;
-    if (kind === 'lbw') return `LBW! ${bowler} traps ${who} right in front — the appeal is upheld!`;
-    if (kind === 'run_out') return `Run out! ${who} is caught short — sharp fielding breaks the stand.`;
-    if (kind === 'stumped') return `Stumped! ${who} steps out, misses, and the bails are off in a flash.`;
-    return `Wicket! ${who} is ${WICKET_WORDS[kind].en} — ${scoreAfter} now.`;
+    if (kind === 'bowled') return finish(`Bowled! ${bowler} crashes through ${who}'s defence — the stumps fly!`);
+    if (kind === 'caught') return finish(`Caught! ${who} holes out and ${bowler} gets the breakthrough!`);
+    if (kind === 'lbw') return finish(`LBW! ${bowler} traps ${who} right in front — the appeal is upheld!`);
+    if (kind === 'run_out') return finish(`Run out! ${who} is caught short — sharp fielding ends the stand.`);
+    if (kind === 'stumped') return finish(`Stumped! ${who} steps out, misses, and the bails are off in a flash.`);
+    return finish(`Wicket! ${who} is ${WICKET_WORDS[kind].en} — ${scoreAfter} now.`);
   }
 
   switch (ball.type) {
@@ -141,8 +251,8 @@ export function fallbackCommentary(ctx: BallContext): string {
     default: {
       const runs = ball.totalRuns;
       if (runs === 0) return te ? `డాట్ బంతి! ${bowler} ${batter}ని ఆపాడు, పరుగు రాలేదు.` : `Dot ball! ${bowler} keeps it tight to ${batter} — no run.`;
-      if (runs === 4) return te ? `ఫోర్! ${batter} గ్యాప్‍లోకి ఆడి బౌండరీ కొట్టాడు!` : `FOUR! ${batter} pierces the gap and races to the boundary!`;
-      if (runs === 6) return te ? `సిక్స్! ${batter} ${bowler}ని గాల్లోకి లిఫ్ట్ చేశాడు — బౌండరీ దాటింది!` : `SIX! ${batter} launches ${bowler} over the ropes — magnificent!`;
+      if (runs === 4) return finish(te ? `ఫోర్! ${batter} గ్యాప్‍లోకి ఆడి బౌండరీ కొట్టాడు!` : `FOUR! ${batter} pierces the gap and races to the boundary!`);
+      if (runs === 6) return finish(te ? `సిక్స్! ${batter} ${bowler}ని గాల్లోకి లిఫ్ట్ చేశాడు — బౌండరీ దాటింది!` : `SIX! ${batter} launches ${bowler} over the ropes — magnificent!`);
       if (te) return `${batter} ${runs} పరుగులు తీశాడు — స్కోరు ${scoreAfter}.`;
       return `${batter} works it away for ${runs} — smart running, ${scoreAfter}.`;
     }
@@ -172,6 +282,8 @@ export function describeBallOnly(ball: BallEvent, lang: Lang): string {
 const SYSTEM_PROMPT = [
   'You write short live cricket commentary clauses for a village tournament scoreboard.',
   'Write ONE clause (max 12 words) in the requested language. Do NOT repeat runs, wicket labels, or headlines; the app adds those.',
+  'Write in the local voice described by "persona" and, when natural, use at most one word from "localWords".',
+  'FAMILY-FRIENDLY ONLY: zero bad words, abuse, insults, teasing, mockery, or caste/religion/community remarks. Praise skill, effort and sportsmanship; stay warm and respectful to everyone.',
   'Use ONLY the exact player names and wicket type from the JSON.',
   'Match the clause to the exact ball type. NEVER invent fielders, field positions, leg/off side, bowling length, loose deliveries, team or country names, score maths, or other players.',
   'No emoji, no quotes, no markdown. Return JSON: {"clause":"..."}',
@@ -202,7 +314,15 @@ function headlineFor(ctx: BallContext): string {
 
 /** Output guard: small local models sometimes invent field names or bowling length.
  *  Reject those clauses so the deterministic, factually exact line is shown instead. */
-const FORBIDDEN_CLAUSE = /\b(mid[- ]?wicket|mid[- ]?off|mid[- ]?on|fine leg|square leg|third man|long on|long off|point|cover|leg side|off side|yorker|full[- ]?length|short ball|good length|breaks the stand|loose delivery|free hit|Australian|India|England|Pakistan|IPL|World Cup)\b/i;
+const FORBIDDEN_CLAUSE = /\b(mid[- ]?wicket|mid[- ]?off|mid[- ]?on|fine leg|square leg|third man|long on|long off|point|cover|keeper|slips|slip|gully|leg side|off side|down the leg|down leg|yorker|full[- ]?length|short ball|good length|breaks the stand|loose delivery|free hit|extras added|a beauty|start the over|first delivery|Australian|India|England|Pakistan|IPL|World Cup)\b/i;
+
+/** Family-friendly guard: reject profanity, insults, and unkind personal remarks in any supported script. */
+const BAD_WORDS = /\b(fuck|fucking|shit|bullshit|bastard|bloody|asshole|bitch|idiot|stupid|moron|dumb|loser|pathetic|useless|bakwaas|bakra|chutiya|mader|sala|harami|kamina|pagal|bewakoof|mookur|mookuru)\b|(చెత్త|మూర్ఖ|పిచ్చి|అవమాన|బాస్టర్డ్|ఫక్|శిట్|బద్ధకం|అధఃపాతాళం)|(செத்த|மூர்க்க|பித்த|அவமான|கேவல|துப்பு|இழிவு)/i;
+
+/** Public guard used to verify commentary stays respectful in every script. */
+export function hasBadWords(text: string): boolean {
+  return BAD_WORDS.test(text);
+}
 
 function cleanClause(raw: string, lang: Lang): string | null {
   let text = raw.trim();
@@ -216,7 +336,7 @@ function cleanClause(raw: string, lang: Lang): string | null {
     } catch { /* fall through to plain text */ }
   }
   text = text.replace(/^["'`]+|["'`]+$/g, '').replace(/\s+/g, ' ').trim();
-  if (!text || text.length > 140 || FORBIDDEN_CLAUSE.test(text)) return null;
+  if (!text || text.length > 140 || FORBIDDEN_CLAUSE.test(text) || hasBadWords(text)) return null;
   // Reject leaked JSON fragments and code-mixed/wrong-language output from small models.
   if (/[{}]|"clause"|"line"/.test(text)) return null;
   const hasTelugu = /[\u0C00-\u0C7F]/.test(text);
@@ -225,20 +345,34 @@ function cleanClause(raw: string, lang: Lang): string | null {
   return text;
 }
 
-/** Deterministic factual headline + model's colourful clause. */
+/** Deterministic factual headline + model's colourful clause + local cheer on big moments. */
 function composeLine(ctx: BallContext, clause: string | null): string | null {
   const headline = headlineFor(ctx);
   if (!clause) return null;
-  const words = clause.split(/\s+/).slice(0, 14).join(' ').replace(/[,;:\s]+$/, '');
-  if (!words || words.toLowerCase().startsWith(headline.toLowerCase())) return headline;
-  return `${headline} ${words}`;
+  const big = Boolean(ctx.ball.wicket?.isWicket) || ctx.ball.totalRuns === 4 || ctx.ball.totalRuns === 6;
+  const cheer = big ? cheerFor(ctx) : '';
+  const localWords = cheer ? REGION_PROFILES[ctx.region].words[ctx.lang] : [];
+  const alreadyLocal = localWords.some(w => `${headline} ${clause}`.toLowerCase().includes(w.toLowerCase()));
+  const tail = cheer && !alreadyLocal ? cheer : '';
+  // Never cut a sentence mid-clause: if too long for the local cheer, use the curated local fallback.
+  const words = clause.split(/\s+/);
+  if (words.length > (tail ? 9 : 14)) return null;
+  const clean = words.join(' ').replace(/[,;:\s]+$/, '');
+  if (!clean || clean.toLowerCase().startsWith(headline.toLowerCase())) return `${headline}${tail ? ` ${tail}` : ''}`;
+  return `${headline} ${clean}${tail ? ` ${tail}` : ''}`;
 }
 
 /** Ask the configured Ollama endpoint for one commentary line. Never throws. */
 export async function generateBallCommentary(ctx: BallContext, config = getCommentaryConfig()): Promise<string | null> {
   if (!config.enabled || !config.url) return null;
+  if (ctx.lang === 'te' && !config.teluguAi) return null;
+  const profile = REGION_PROFILES[ctx.region];
   const facts = {
     language: ctx.lang === 'te' ? 'Telugu' : 'English',
+    location: ctx.location || 'village ground',
+    region: regionLabel(ctx.region, ctx.lang),
+    persona: profile.persona,
+    localWords: profile.words[ctx.lang],
     headline: headlineFor(ctx),
     over: ctx.overLabel,
     innings: ctx.innings,

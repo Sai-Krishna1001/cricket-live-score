@@ -22,7 +22,7 @@ import {
   type Pick as PlayerPick,
 } from '../lib/scoring';
 import { displayCrease, displayOverBalls } from '../lib/scorecard';
-import { buildBallContext, enqueueCommentary, fallbackCommentary, generateBallCommentary, getCommentaryConfig } from '../lib/commentary';
+import { buildBallContext, enqueueCommentary, fallbackCommentary, generateBallCommentary, getCommentaryConfig, type CommentaryRegion } from '../lib/commentary';
 import type { Lang } from '../lib/types';
 import { BallChip, oversText } from '../components/ScoreBits';
 import { BallCommentary } from '../components/BallCommentary';
@@ -45,11 +45,13 @@ function queueBallCommentary(
   after: MatchState,
   lang: Lang,
   oversLimit: number,
+  location: string,
+  region: CommentaryRegion,
   patch: (matchId: string, ballId: string, text: string, ai?: boolean) => void,
 ) {
   const ball = after.ballEvents?.at(-1);
   if (!ball || ball.innings !== before.innings) return;
-  const ctx = buildBallContext(ball, before, after, lang, oversLimit);
+  const ctx = buildBallContext(ball, before, after, lang, oversLimit, location, region);
   patch(matchId, ball.id, fallbackCommentary(ctx), false);
   const config = getCommentaryConfig();
   if (!config.enabled) return;
@@ -64,10 +66,11 @@ export function ScorerConsole() {
   const { t, lang } = useI18n();
   const {
     getMatch, getState, getTeam, players, setState, patchBallCommentary, updateMatchAndState,
-    syncState, syncError, retrySync, slug, canWrite, ready, userEmail,
+    syncState, syncError, retrySync, slug, canWrite, ready, userEmail, tournament,
   } = useStore();
   const match = getMatch(id);
   const state = getState(id);
+  const commentaryLocation = [tournament.village, match?.venue, tournament.nameEn, tournament.nameTe].filter(Boolean).join(' · ');
   const [history, setHistory] = useState<Snapshot[]>([]);
   const [msg, setMsg] = useState<Notice | null>(null);
   const lastLocalAtRef = useRef<string>('');
@@ -194,7 +197,7 @@ export function ScorerConsole() {
       const outcome = applyBall(match, state, { ...input, newBowler: chosenBowler }, players, teamName);
       const overEnded = outcome.state.oversCompleted > state.oversCompleted;
       commit(outcome.state, outcome.label, outcome.matchPatch, outcome.addedPlayers);
-      queueBallCommentary(match.id, state, outcome.state, lang, oversLimit, patchBallCommentary);
+      queueBallCommentary(match.id, state, outcome.state, lang, oversLimit, commentaryLocation, getCommentaryConfig().region, patchBallCommentary);
       if (overEnded) {
         resetBowlerForm();
         setMode('runs');
@@ -221,7 +224,7 @@ export function ScorerConsole() {
       ? prev
       : { ...state, ballEvents: events.slice(0, idx), score: Math.max(0, state.score - ball.totalRuns) };
     const after: MatchState = { ...state, ballEvents: events.slice(0, idx + 1) };
-    const ctx = buildBallContext(ball, before, after, commentLang, oversLimit);
+    const ctx = buildBallContext(ball, before, after, commentLang, oversLimit, commentaryLocation, getCommentaryConfig().region);
     void enqueueCommentary(async () => {
       const ai = await generateBallCommentary(ctx);
       if (ai) patchBallCommentary(match.id, ball.id, ai, true);
@@ -399,7 +402,7 @@ export function ScorerConsole() {
         {syncState === 'error' && <div className="notice error tiny">{syncError} <button className="btn small" onClick={retrySync}>{t('retry')}</button></div>}
       </div>
 
-      <BallCommentary state={state} limit={6} compact onRegenerate={regenerateCommentary} />
+      <BallCommentary state={state} location={commentaryLocation} limit={6} compact onRegenerate={regenerateCommentary} />
 
       {/* End-of-over bowler replacement */}
       {state.status === 'live' && !finished && state.needsBowler && (

@@ -537,6 +537,7 @@ tr:nth-child(2) .rank, tr:nth-child(3) .rank { background: var(--accent-soft); c
   background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); white-space: nowrap;
 }
 .commentary-badge.ai { background: var(--accent-soft); color: var(--accent-dark); border-color: var(--accent-line); }
+.commentary-badge.local { background: var(--gold-soft); color: var(--gold); border-color: var(--gold-line); }
 .commentary-config { border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
 .commentary-config > summary {
   list-style: none; cursor: pointer; padding: 8px 12px; font-weight: 750; color: var(--muted);

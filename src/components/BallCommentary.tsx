@@ -1,12 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../lib/i18n';
-import { COMMENTARY_EVENT, describeBallOnly, getCommentaryConfig, saveCommentaryConfig, type CommentaryConfig } from '../lib/commentary';
+import {
+  COMMENTARY_EVENT, COMMENTARY_REGIONS, describeBallOnly, getCommentaryConfig,
+  regionLabel, resolveRegion, saveCommentaryConfig,
+  type CommentaryConfig, type CommentaryRegion,
+} from '../lib/commentary';
 import type { BallEvent, Lang, MatchState } from '../lib/types';
 import { BallChip } from './ScoreBits';
 import { Icon } from './Icon';
 
 type Props = {
   state: MatchState;
+  location?: string;
   limit?: number;
   compact?: boolean;
   onRegenerate?: (ball: BallEvent, lang: Lang) => void;
@@ -32,9 +37,10 @@ function toneOf(ball: BallEvent) {
   return '';
 }
 
-export function BallCommentary({ state, limit = 18, compact = false, onRegenerate }: Props) {
+export function BallCommentary({ state, location = '', limit = 18, compact = false, onRegenerate }: Props) {
   const { t, lang } = useI18n();
   const [config, setConfig] = useState<CommentaryConfig>(() => getCommentaryConfig());
+  const region = resolveRegion(config.region, location);
 
   useEffect(() => {
     const on = () => setConfig(getCommentaryConfig());
@@ -55,9 +61,14 @@ export function BallCommentary({ state, limit = 18, compact = false, onRegenerat
           <span className="commentary-icon"><Icon name="ball" size={16} /></span>
           {t('commentary')}
         </h2>
-        <span className={`commentary-badge${config.enabled ? ' ai' : ''}`}>
-          <span className="dot" /> {config.enabled ? t('commentaryAi') : t('commentaryClassic')}
-        </span>
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <span className="commentary-badge local" title={t('commentaryCleanHint')}>
+            {regionLabel(region, lang)} · {t('commentaryClean')}
+          </span>
+          <span className={`commentary-badge${config.enabled ? ' ai' : ''}`}>
+            <span className="dot" /> {config.enabled ? t('commentaryAi') : t('commentaryClassic')}
+          </span>
+        </div>
       </div>
 
       <details className="commentary-config">
@@ -71,6 +82,21 @@ export function BallCommentary({ state, limit = 18, compact = false, onRegenerat
             />
             <span>{t('commentaryEnable')}</span>
           </label>
+          <div className="field">
+            <label htmlFor="ollama-region">{t('commentaryRegion')}</label>
+            <select
+              id="ollama-region"
+              value={config.region}
+              onChange={e => setConfig(saveCommentaryConfig({ region: e.target.value as CommentaryRegion }))}
+            >
+              {COMMENTARY_REGIONS.map(r => (
+                <option key={r} value={r}>
+                  {r === 'auto' ? `${t('commentaryRegionAuto')} · ${regionLabel(resolveRegion('auto', location), lang)}` : regionLabel(r, lang)}
+                </option>
+              ))}
+            </select>
+            <div className="tiny muted">{t('commentaryRegionHint')} {location || '—'}</div>
+          </div>
           <div className="field">
             <label htmlFor="ollama-url">{t('commentaryEndpoint')}</label>
             <input
@@ -89,6 +115,14 @@ export function BallCommentary({ state, limit = 18, compact = false, onRegenerat
               placeholder="llama3.1:8b"
             />
           </div>
+          <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={config.teluguAi}
+              onChange={e => setConfig(saveCommentaryConfig({ teluguAi: e.target.checked }))}
+            />
+            <span>{t('commentaryTeluguAi')}</span>
+          </label>
           <div className="tiny muted">{t('commentaryHint')}</div>
         </div>
       </details>
