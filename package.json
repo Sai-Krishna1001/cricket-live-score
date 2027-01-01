@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "node --experimental-strip-types scripts/test-scoring.mjs && node --experimental-strip-types scripts/test-scorer-helpers.mjs",
+    "test:commentary": "node --experimental-strip-types scripts/test-commentary-ollama.mjs",
     "preview": "vite preview",
     "deploy": "firebase deploy --only hosting --project cricket-live-score-1980d"
   },

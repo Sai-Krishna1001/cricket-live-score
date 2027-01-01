@@ -170,26 +170,68 @@ export function describeBallOnly(ball: BallEvent, lang: Lang): string {
 }
 
 const SYSTEM_PROMPT = [
-  'You are a live cricket commentator for a village tournament scoreboard.',
-  'Write ONE short, vivid ball-by-ball commentary line in the requested language.',
-  'Rules: maximum 18 words; use ONLY the exact facts in the JSON (names, runs, wicket type, score);',
-  'never invent shots, fielders, edges, or outcomes; no emoji, no quotes, no markdown, no headlines, no prefix.',
-  'Return JSON: {"line":"..."}',
+  'You write short live cricket commentary clauses for a village tournament scoreboard.',
+  'Write ONE clause (max 12 words) in the requested language. Do NOT repeat runs, wicket labels, or headlines; the app adds those.',
+  'Use ONLY the exact player names and wicket type from the JSON.',
+  'Match the clause to the exact ball type. NEVER invent fielders, field positions, leg/off side, bowling length, loose deliveries, team or country names, score maths, or other players.',
+  'No emoji, no quotes, no markdown. Return JSON: {"clause":"..."}',
+  'Example: {"type":"run","runs":4,"batter":"Ravi","bowler":"Suresh"} => {"clause":"Ravi times it cleanly and the ball races to the boundary."}',
+  'Example: {"type":"wicket","wicket":"bowled","outBatter":"Ravi","bowler":"Suresh"} => {"clause":"Ravi departs as Suresh claims the wicket."}',
 ].join(' ');
 
-function cleanLine(raw: string): string | null {
+/** Deterministic opening token that keeps the model factually anchored. */
+function headlineFor(ctx: BallContext): string {
+  const { ball, lang, wicketKind, outName } = ctx;
+  const te = lang === 'te';
+  if (ball.wicket?.isWicket) {
+    const word = wicketKind ? WICKET_WORDS[wicketKind][lang] : (te ? 'అవుట్' : 'out');
+    return `${te ? 'వికెట్!' : 'WICKET!'} ${outName ?? ''} ${word}.`.replace(/\s+/g, ' ');
+  }
+  switch (ball.type) {
+    case 'wide': return te ? 'వైడ్!' : 'Wide!';
+    case 'noball': return te ? 'నో బాల్!' : 'No-ball!';
+    case 'bye': return te ? `${ball.totalRuns} బై —` : `${ball.totalRuns} bye${ball.totalRuns === 1 ? '' : 's'} —`;
+    case 'legbye': return te ? `${ball.totalRuns} లెగ్ బై —` : `${ball.totalRuns} leg-bye${ball.totalRuns === 1 ? '' : 's'} —`;
+    default:
+      if (ball.totalRuns === 4) return te ? 'ఫోర్!' : 'FOUR!';
+      if (ball.totalRuns === 6) return te ? 'సిక్స్!' : 'SIX!';
+      if (ball.totalRuns === 0) return te ? 'డాట్ బంతి!' : 'Dot ball!';
+      return te ? `${ball.totalRuns} పరుగులు —` : `${ball.totalRuns} run${ball.totalRuns === 1 ? '' : 's'} —`;
+  }
+}
+
+/** Output guard: small local models sometimes invent field names or bowling length.
+ *  Reject those clauses so the deterministic, factually exact line is shown instead. */
+const FORBIDDEN_CLAUSE = /\b(mid[- ]?wicket|mid[- ]?off|mid[- ]?on|fine leg|square leg|third man|long on|long off|point|cover|leg side|off side|yorker|full[- ]?length|short ball|good length|breaks the stand|loose delivery|free hit|Australian|India|England|Pakistan|IPL|World Cup)\b/i;
+
+function cleanClause(raw: string, lang: Lang): string | null {
   let text = raw.trim();
   if (text.startsWith('{')) {
     try {
       const parsed = JSON.parse(text) as Record<string, unknown>;
-      if (typeof parsed.line === 'string') text = parsed.line;
+      if (typeof parsed.clause === 'string') text = parsed.clause;
+      else if (typeof parsed.line === 'string') text = parsed.line;
       else if (typeof parsed.text === 'string') text = parsed.text;
       else if (typeof parsed.commentary === 'string') text = parsed.commentary;
     } catch { /* fall through to plain text */ }
   }
   text = text.replace(/^["'`]+|["'`]+$/g, '').replace(/\s+/g, ' ').trim();
-  if (!text || text.length > 220) return null;
+  if (!text || text.length > 140 || FORBIDDEN_CLAUSE.test(text)) return null;
+  // Reject leaked JSON fragments and code-mixed/wrong-language output from small models.
+  if (/[{}]|"clause"|"line"/.test(text)) return null;
+  const hasTelugu = /[\u0C00-\u0C7F]/.test(text);
+  if (lang === 'te' && !hasTelugu) return null;
+  if (lang === 'en' && hasTelugu) return null;
   return text;
+}
+
+/** Deterministic factual headline + model's colourful clause. */
+function composeLine(ctx: BallContext, clause: string | null): string | null {
+  const headline = headlineFor(ctx);
+  if (!clause) return null;
+  const words = clause.split(/\s+/).slice(0, 14).join(' ').replace(/[,;:\s]+$/, '');
+  if (!words || words.toLowerCase().startsWith(headline.toLowerCase())) return headline;
+  return `${headline} ${words}`;
 }
 
 /** Ask the configured Ollama endpoint for one commentary line. Never throws. */
@@ -197,6 +239,7 @@ export async function generateBallCommentary(ctx: BallContext, config = getComme
   if (!config.enabled || !config.url) return null;
   const facts = {
     language: ctx.lang === 'te' ? 'Telugu' : 'English',
+    headline: headlineFor(ctx),
     over: ctx.overLabel,
     innings: ctx.innings,
     phase: ctx.phase,
@@ -209,9 +252,6 @@ export async function generateBallCommentary(ctx: BallContext, config = getComme
     wicket: ctx.wicketKind ? WICKET_WORDS[ctx.wicketKind][ctx.lang] : null,
     outBatter: ctx.outName ?? null,
     newBatter: ctx.newBatter ?? null,
-    scoreBefore: ctx.scoreBefore,
-    scoreAfter: ctx.scoreAfter,
-    target: ctx.target ?? null,
     recentBalls: ctx.recentLabels,
   };
   try {
@@ -222,17 +262,24 @@ export async function generateBallCommentary(ctx: BallContext, config = getComme
         model: config.model,
         stream: false,
         format: 'json',
-        options: { temperature: 0.65, num_predict: 80 },
+        options: { temperature: 0.3, num_predict: 60, repeat_penalty: 1.1 },
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
           { role: 'user', content: JSON.stringify(facts) },
         ],
       }),
-      signal: AbortSignal.timeout(3500),
+      signal: AbortSignal.timeout(6000),
     });
     if (!res.ok) return null;
     const data = await res.json() as { message?: { content?: string } };
-    return cleanLine(data.message?.content ?? '');
+    let clause = cleanClause(data.message?.content ?? '', ctx.lang);
+    // Small models often transliterate/mangle Telugu player names; keep only exact scorecard names.
+    if (clause && ctx.lang === 'te') {
+      const names = [ctx.batter, ctx.bowler, ctx.outName, ctx.newBatter]
+        .filter((n): n is string => Boolean(n)).map(n => n.toLowerCase());
+      if (!names.some(n => clause!.toLowerCase().includes(n))) clause = null;
+    }
+    return composeLine(ctx, clause);
   } catch {
     return null;
   }
