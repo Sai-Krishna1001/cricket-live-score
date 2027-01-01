@@ -85,39 +85,43 @@ pnpm dev
 ```
 Open the scorer console, score a ball, then open the public match page — the commentary feed appears above the scorecards. Use **Ball-by-ball commentary → Commentary settings** to toggle AI, or change the Ollama URL/model without rebuilding (`localStorage: pcl_commentary_v1`). Build-time defaults come from `VITE_OLLAMA_URL` / `VITE_OLLAMA_MODEL` (see `.env.example`).
 
-**Quality benchmark** — 19 realistic ball cases (`pnpm test:commentary`, Apple Silicon CPU, guardrails enabled):
+### How a line is built
+1. **Exact facts + local cinema dialogue (instant, offline, every ball):** the app derives the headline from the score (runs, wicket kind, player names) and appends a clean, family-friendly **movie-style line in the community's language** from `src/lib/dialogues.ts`. The line is chosen by **ball movement** (`four`, `six`, `wicket`, `dot`, `extra`, `run`), the detected **location**, and the viewer's UI language. Deterministic by `ball.id`, so thousands of viewers read the exact same line with **zero Ollama setup** and 0 ms latency.
+2. **Basic English AI clause (optional upgrade on the scorer's device):** Ollama writes one short, simple English clause (≤ 9 easy words) naming the real batter or bowler. No local-language generation, no slogans or film quotes — local words always come from the curated bank. The upgraded line is saved to `ballEvents[].commentary` (`commentaryAi: true`). AI is never in Telugu, so Telugu broadcasts stay clean instead of garbled.
 
-| Model | English | Telugu | Warm latency | Recommendation |
-|---|---|---|---|---|
-| `llama3.2` (3B) | 9/9 factual, 6–8/9 AI lines | 10/10 factual, 0/10 AI (all clean fallback) | ~0.68 s | Fastest for English |
-| `llama3.1:8b` (8B) | 9/9 factual, **9/9 AI lines** | 10/10 factual, 1/10 AI (clean fallback) | ~1.2 s EN / ~2.7 s TE | Default — best English writing |
-
-Sample 8B English lines: `SIX! Ravi smashes it over the fence for a maximum.` · `WICKET! Kumar run out. Kumar's attempt to make his ground falls short.` · `Wide! A wide delivery from Suresh is called by the umpire.`
-
-Both models still occasionally invent shot texture (`edges it to the slips`) and are weak in Telugu, so the deterministic headline + output guardrail always keeps names, runs, and wicket facts exact; suspect clauses are replaced with the clean offline line. First request after starting Ollama loads the model (~5–8 s) and safely falls back to that instant line.
-
-### Local voice — village location, native words, family-friendly only
-Commentary automatically reads `tournament.village`, `match.venue`, and the tournament name to pick a **local voice** (override in **Commentary settings → Local voice**):
-
-| Detected place | Voice | Clean native cheer words on 4 / 6 / wicket |
+| Detected place | Local voice | Sample clean native words |
 |---|---|---|
-| Warangal, Hyderabad, Karimnagar, Khammam… | Telangana | `అదిరిపోయింది!` · `బాగుంది లే!` · `శభాష్!` · `ఊరంతా సందడి!` · `Shabash!` |
-| Vijayawada, Guntur, Visakhapatnam, Tirupati… | Andhra | `బాగుందే!` · `అద్భుతమే!` · `శభాష్!` · `వావ్!` · `Shabash!` |
-| Chennai, Madurai, Coimbatore, Salem… | Tamil Nadu | `శభాష్!` · `అద్భుతం!` · `Shabash!` |
+| Warangal, Hyderabad, Karimnagar, Khammam… | Telangana | `అదిరిపోయింది!` · `బాగుంది లే!` · `ఊరంతా సందడి!` · `Adiripoyindi!` · `Baagundhi le!` |
+| Vijayawada, Guntur, Visakhapatnam, Tirupati… | Andhra | `బాగుందే!` · `అద్భుతమే!` · `భలే కొట్టాడు!` · `Baagunde!` · `Bale!` |
+| Chennai, Madurai, Coimbatore, Salem… | Tamil Nadu | `Arumai!` · `Nalla adi!` · `Shabash, anna!` |
 | Anything else | Village broadcast | `శభాష్!` · `అద్భుతం!` · `Shabash!` |
 
-Examples actually produced by `pnpm test:commentary`:
-- Telangana / English: `FOUR! Ravi pierces the gap and races to the boundary! What a moment!` · `SIX! Ravi launches Suresh over the ropes — magnificent! Shabash!`
-- Telangana / Telugu: `ఫోర్! Ravi గ్యాప్‍లోకి ఆడి బౌండరీ కొట్టాడు! బాగుంది లే!` · `వికెట్! Suresh Raviని బౌల్డ్ చేశాడు — స్టంప్స్ ఎగిరాయి! ఊరంతా సందడి!`
-- Andhra / Telugu: `ఫోర్! Ravi గ్యాప్‍లోకి ఆడి బౌండరీ కొట్టాడు! అద్భుతమే!` · `రన్ అవుట్! Kumar కొంచెం తడబడ్డాడు — ఫీల్డింగ్ బాగుంది. బాగుందే!`
-- Andhra / English: `SIX! Ravi's massive six sends the Vijayawada crowd into raptures! Shabash!`
+Auto-detection reads `tournament.village`, `match.venue`, and tournament names; override in **Commentary settings → Local voice**. Toggle the local dialogue layer with **Use clean local cinema dialogues**.
 
-**Respect guard:** the prompt asks for a warm village announcer and explicitly forbids bad words, abuse, insults, teasing, and caste/religion/community remarks. `hasBadWords()` rejects any generated clause containing profanity or unkind language in English, Telugu, or Tamil and falls back to the clean local line. Telugu AI is **off by default** (general-purpose local models garble Telugu); enable *Try AI for Telugu* only with a Telugu-capable model. The offline guard checks region detection and bad-word rejection even without Ollama running:
+**Add your village's favourite movie dialogues:** `CINEMA_DIALOGUES` in `src/lib/dialogues.ts` holds original, respectful cinema-style lines per region × language × ball movement. Replace or append entries with `{ line: '...', source: 'Film (year)' }` to show a film credit chip. Verbatim film dialogue is copyrighted, so only add exact quotes you have the right to reproduce.
+
+**Quality harness** — 9 English + 1 Telugu realistic ball cases (`pnpm test:commentary`, Apple Silicon CPU, guardrails enabled):
+
+| Model | English factual | AI clause accepted (warm) | Telugu | Warm latency | Recommendation |
+|---|---|---|---|---|---|
+| `llama3.2` (3B) | 9/9 | ~5/9 | 10/10 curated local, 0 ms | ~0.85 s | Fastest English |
+| `llama3.1:8b` (8B) | 9/9 | ~4–6/9 | 10/10 curated local, 0 ms | ~1.2 s | Default — best simple English |
+
+Verified sample lines from `pnpm test:commentary`:
+- Telangana · EN (AI): `WICKET! Ravi bowled. Suresh beats Ravi with a straight delivery. The whole ground holds its breath!`
+- Telangana · EN (AI): `Wide! Suresh bowls too wide for Ravi. The crowd watches closely!`
+- Telangana · TE (curated local): `ఫోర్! Ravi గ్యాప్‍లోకి ఆడి బౌండరీ కొట్టాడు! అదిరిపోయింది!`
+- Andhra · TE (curated local): `రన్ అవుట్! Kumar కొంచెం తడబడ్డాడు — ఫీల్డింగ్ బాగుంది. ఒక్క బంతిలో సీన్ మారిపోయింది!`
+
+Guardrails reject bad words, invented field positions/team names, repeated score calls, and non-English script, so any doubtful AI clause is replaced by the exact deterministic headline + local cinema line. First request after starting Ollama loads the model (~5–8 s) and safely falls back to that instant line. Offline checks (region detection, bad-word rejection, clean cinema bank) run even without Ollama:
+
 ```bash
 REGION=andhra LOCATION='Vijayawada Ground' OLLAMA_MODEL=llama3.1:8b pnpm test:commentary
 LANG=te REGION=telangana LOCATION='Warangal, Telangana' OLLAMA_MODEL=llama3.1:8b pnpm test:commentary
-TELUGU_AI=1 LANG=te OLLAMA_MODEL=llama3.1:8b pnpm test:commentary
+CINEMA=0 OLLAMA_MODEL=llama3.1:8b pnpm test:commentary
 ```
+
+**Respect guard:** the prompt explicitly forbids bad words, abuse, insults, teasing, and caste/religion/community remarks; `hasBadWords()` scans both the entire cinema bank and every AI clause (English, Telugu, Tamil) and falls back to the clean local line if anything unkind slips through.
 
 **Deployed app:** Browsers cannot call `http://localhost:11434` from an HTTPS Firebase Hosting origin. Point `VITE_OLLAMA_URL` (or the in-app setting) at an HTTPS proxy/Cloud Function or a tunnel to your Ollama host, and allow that origin in `OLLAMA_ORIGINS`. If Ollama is unreachable, the app keeps showing the saved/classic lines with no errors.
 

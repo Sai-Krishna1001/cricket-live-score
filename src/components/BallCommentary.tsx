@@ -5,6 +5,7 @@ import {
   regionLabel, resolveRegion, saveCommentaryConfig,
   type CommentaryConfig, type CommentaryRegion,
 } from '../lib/commentary';
+import { dialogueFor } from '../lib/dialogues';
 import type { BallEvent, Lang, MatchState } from '../lib/types';
 import { BallChip } from './ScoreBits';
 import { Icon } from './Icon';
@@ -63,7 +64,7 @@ export function BallCommentary({ state, location = '', limit = 18, compact = fal
         </h2>
         <div className="row" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           <span className="commentary-badge local" title={t('commentaryCleanHint')}>
-            {regionLabel(region, lang)} · {t('commentaryClean')}
+            {config.cinema ? t('commentaryCinema') : regionLabel(region, lang)} · {t('commentaryClean')}
           </span>
           <span className={`commentary-badge${config.enabled ? ' ai' : ''}`}>
             <span className="dot" /> {config.enabled ? t('commentaryAi') : t('commentaryClassic')}
@@ -74,6 +75,14 @@ export function BallCommentary({ state, location = '', limit = 18, compact = fal
       <details className="commentary-config">
         <summary className="tiny">{t('commentarySettings')}</summary>
         <div className="commentary-config-body stack" style={{ gap: 10 }}>
+          <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={config.cinema}
+              onChange={e => setConfig(saveCommentaryConfig({ cinema: e.target.checked }))}
+            />
+            <span>{t('commentaryCinemaEnable')}</span>
+          </label>
           <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
             <input
               type="checkbox"
@@ -115,14 +124,6 @@ export function BallCommentary({ state, location = '', limit = 18, compact = fal
               placeholder="llama3.1:8b"
             />
           </div>
-          <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={config.teluguAi}
-              onChange={e => setConfig(saveCommentaryConfig({ teluguAi: e.target.checked }))}
-            />
-            <span>{t('commentaryTeluguAi')}</span>
-          </label>
           <div className="tiny muted">{t('commentaryHint')}</div>
         </div>
       </details>
@@ -134,6 +135,7 @@ export function BallCommentary({ state, location = '', limit = 18, compact = fal
           {balls.map((ball, i) => {
             const tone = toneOf(ball);
             const text = ball.commentary || describeBallOnly(ball, lang);
+            const source = config.cinema ? dialogueFor(ball, region, lang)?.source : undefined;
             return (
               <li key={ball.id} className={`commentary-item ${tone}${i === 0 ? ' latest' : ''}`}>
                 <div className="commentary-rail">
@@ -144,6 +146,7 @@ export function BallCommentary({ state, location = '', limit = 18, compact = fal
                   <div className="between" style={{ alignItems: 'center', gap: 6 }}>
                     <div className="row" style={{ gap: 6 }}>
                       {ball.commentaryAi && <span className="commentary-tag">{t('commentaryAi')}</span>}
+                      {source && <span className="commentary-tag cinema">{source}</span>}
                       {ball.totalRuns > 0 && <span className="commentary-runs mono">+{ball.totalRuns}</span>}
                     </div>
                     <div className="row" style={{ gap: 6 }}>

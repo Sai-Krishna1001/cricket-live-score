@@ -9,6 +9,7 @@ import {
   buildBallContext, fallbackCommentary, generateBallCommentary, getCommentaryConfig,
   hasBadWords, regionLabel, resolveRegion,
 } from '../src/lib/commentary.ts';
+import { CINEMA_DIALOGUES, dialogueFor } from '../src/lib/dialogues.ts';
 
 const config = { ...getCommentaryConfig(), ...(process.env.OLLAMA_URL ? { url: process.env.OLLAMA_URL } : {}) };
 if (process.env.OLLAMA_MODEL) config.model = process.env.OLLAMA_MODEL;
@@ -16,7 +17,7 @@ if (process.env.REGION && ['auto', 'telangana', 'andhra', 'tamil', 'neutral'].in
   config.region = process.env.REGION;
 }
 config.enabled = true;
-config.teluguAi = process.env.TELUGU_AI === '1';
+config.cinema = process.env.CINEMA !== '0';
 const location = process.env.LOCATION ?? 'Warangal, Telangana';
 const lang = process.env.LANG === 'te' ? 'te' : 'en';
 const only = process.env.ONLY?.toLowerCase();
@@ -148,7 +149,20 @@ if (badResult !== null || !hasBadWords('what a stupid shot')) {
   process.exit(1);
 }
 globalThis.fetch = realFetch;
-console.log('Offline checks PASS: 4 region detections + bad-word guard\n');
+for (const [region, bank] of Object.entries(CINEMA_DIALOGUES)) {
+  for (const [l, moments] of Object.entries(bank)) {
+    for (const [moment, entries] of Object.entries(moments)) {
+      for (const d of entries) {
+        if (hasBadWords(d.line)) {
+          console.error(`FAIL cinema bank bad word: ${region}/${l}/${moment}: ${d.line}`);
+          process.exit(1);
+        }
+      }
+    }
+  }
+}
+console.log(`Offline checks PASS: 4 region detections + bad-word guard + ${Object.keys(CINEMA_DIALOGUES).length}-region clean cinema bank\n`);
+console.log(`Local cinema line for 4 / 6 / wicket / dot: ${['c1', 'c2', 'c3', 'c7'].map(id => dialogueFor(cases.find(c => c.ball.id === id).ball, resolveRegion(config.region, location), 'en')?.line).join(' | ')}\n`);
 
 const runnable = cases.filter(c => (!only || c.name.includes(only) || c.tag === only) && (c.lang ?? lang) === lang);
 if (!runnable.length) {
@@ -169,7 +183,7 @@ for (const c of runnable) {
   const ai = await generateBallCommentary(ctx, config);
   const ms = Math.round(performance.now() - t0);
   totalMs += ms;
-  const line = ai ?? fallbackCommentary(ctx);
+  const line = ai ?? fallbackCommentary(ctx, config);
   if (ai) generated += 1;
 
   const problems = [];
@@ -194,7 +208,7 @@ for (const c of runnable) {
   console.log(`${problems.length ? 'FAIL' : 'PASS'} ${c.name} (${ms}ms, ${ai ? 'AI' : 'fallback'})`);
   console.log(`     ${line}`);
   if (problems.length) console.log(`     issues: ${problems.join('; ')}`);
-  console.log(`     fallback: ${fallbackCommentary(ctx)}`);
+  console.log(`     fallback: ${fallbackCommentary(ctx, config)}`);
   console.log('');
 }
 
