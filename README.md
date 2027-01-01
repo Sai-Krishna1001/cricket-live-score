@@ -85,6 +85,17 @@ pnpm dev
 ```
 Open the scorer console, score a ball, then open the public match page — the commentary feed appears above the scorecards. Use **Ball-by-ball commentary → Commentary settings** to toggle AI, or change the Ollama URL/model without rebuilding (`localStorage: pcl_commentary_v1`). Build-time defaults come from `VITE_OLLAMA_URL` / `VITE_OLLAMA_MODEL` (see `.env.example`).
 
+**Quality benchmark** — 19 realistic ball cases (`pnpm test:commentary`, Apple Silicon CPU, guardrails enabled):
+
+| Model | English | Telugu | Warm latency | Recommendation |
+|---|---|---|---|---|
+| `llama3.2` (3B) | 9/9 factual, 6–8/9 AI lines | 10/10 factual, 0/10 AI (all clean fallback) | ~0.68 s | Fastest for English |
+| `llama3.1:8b` (8B) | 9/9 factual, **9/9 AI lines** | 10/10 factual, 1/10 AI (clean fallback) | ~1.2 s EN / ~2.7 s TE | Default — best English writing |
+
+Sample 8B English lines: `SIX! Ravi smashes it over the fence for a maximum.` · `WICKET! Kumar run out. Kumar's attempt to make his ground falls short.` · `Wide! A wide delivery from Suresh is called by the umpire.`
+
+Both models still occasionally invent shot texture (`edges it to the slips`) and are weak in Telugu, so the deterministic headline + output guardrail always keeps names, runs, and wicket facts exact; suspect clauses are replaced with the clean offline line. First request after starting Ollama loads the model (~5–8 s) and safely falls back to that instant line. For Telugu village broadcasts, keep **Classic** mode or use a Telugu-tuned model.
+
 **Deployed app:** Browsers cannot call `http://localhost:11434` from an HTTPS Firebase Hosting origin. Point `VITE_OLLAMA_URL` (or the in-app setting) at an HTTPS proxy/Cloud Function or a tunnel to your Ollama host, and allow that origin in `OLLAMA_ORIGINS`. If Ollama is unreachable, the app keeps showing the saved/classic lines with no errors.
 
 ## Local development
